@@ -299,7 +299,10 @@ void PointerLayer::Poll() {
         }
         Input& in = inputs[static_cast<std::size_t>(i)];
         in.connected = true;
-        in.source = "player:" + std::to_string(feed);
+        // With what feeds it: buttons held on a controller just given to this player aren't
+        // new presses.
+        in.source = "player:" + std::to_string(feed) + ':' +
+                    settings_players[feed].buttons[Settings::NativeButton::A];
         in.buttons = static_cast<u64>(controller->GetNpadButtons().raw);
         const auto motions = controller->GetMotions();
         auto gyro = motions[0].gyro;

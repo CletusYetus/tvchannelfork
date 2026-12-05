@@ -492,6 +492,8 @@ private:
     void LaunchFromChannel(const QString& path, u64 program_id);
     // Says why the game at path can't start now, as BootGame would, if something holds it back.
     bool BootHeldBack(const QString& path);
+    // The icon went into the game file but its animation for the Channel tiles couldn't be saved.
+    QString MovingIconLost() const;
     void OpenChannelDiscord();
     void ResumeWhenButtonsReleased();
     void ShowGuideButtonTip();

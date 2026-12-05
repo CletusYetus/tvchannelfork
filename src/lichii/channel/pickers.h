@@ -53,6 +53,7 @@ private:
     QString title;
     QString text;
     QString preedit; // What an input method is composing, shown but not yet part of `text`.
+    QRectF caret_rect; // Where the caret was painted, in canvas units.
     int max_bytes;
     bool shift = false;
     int row = 1;

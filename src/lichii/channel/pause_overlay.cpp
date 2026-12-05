@@ -185,6 +185,10 @@ void PauseOverlay::Press(int index) {
 }
 
 void PauseOverlay::keyPressEvent(QKeyEvent* event) {
+    if (event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab) {
+        event->accept(); // Taken here, so it never reaches what is behind and moves the focus.
+        return;
+    }
     focus_player = -1;
     const int count = static_cast<int>(Tiles().size());
     const int columns = confirming ? 2 : 3;

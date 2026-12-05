@@ -556,11 +556,18 @@ bool WriteNextendoProfile(Service::Account::ProfileManager& manager, const Commo
 }
 
 // The Channel tiles' moving icon for a game: copied from `source`, or removed when it's empty.
-void SetMovingIcon(u64 title_id, const QString& source) {
+// False when an animation couldn't be saved (and none is left beside the new icon).
+bool SetMovingIcon(u64 title_id, const QString& source) {
     using namespace Channel::Art;
-    if (source.isEmpty() || !SetAnimated(title_id, Slot::Icon, source)) {
+    if (source.isEmpty()) {
         ClearAnimated(title_id, Slot::Icon);
+        return true;
     }
+    if (!SetAnimated(title_id, Slot::Icon, source)) {
+        ClearAnimated(title_id, Slot::Icon);
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -2159,8 +2166,9 @@ void MainWindow::ConnectWidgetEvents() {
     connect(nx_tools, &NxTools::MetadataWriteFinished, this, [this](bool written) {
         nx_metadata_write_in_progress = false;
         // An icon from Game Settings is in the archive now: the local artwork would hide it.
-        if (written && nx_artwork_title_id != 0 && nx_artwork_moving_icon) {
-            SetMovingIcon(nx_artwork_title_id, *nx_artwork_moving_icon);
+        if (written && nx_artwork_title_id != 0 && nx_artwork_moving_icon &&
+            !SetMovingIcon(nx_artwork_title_id, *nx_artwork_moving_icon)) {
+            ArchiveNotice(this, tr("Edit title and icon"), MovingIconLost(), ArchiveTone::Warning);
         }
         if (written && nx_artwork_title_id != 0 &&
             QtCommon::Game::RemoveCustomArtwork(nx_artwork_title_id)) {
@@ -5855,6 +5863,11 @@ void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
     }
 }
 
+QString MainWindow::MovingIconLost() const {
+    return tr("The icon was saved into the game file, but its animation couldn't be saved. Pick "
+              "the GIF again in Game Settings to add it.");
+}
+
 bool MainWindow::BootHeldBack(const QString& path) {
     if (mod_store_open) {
         return true;
@@ -7688,8 +7701,9 @@ void MainWindow::WriteArchiveFromSettings(u64 title_id, const std::string& game_
                 write.icon = std::vector<u8>(icon->begin(), icon->end());
                 WriteNupMetadata(game_path, std::move(write), GameTitleName(game_path), shown,
                                  [this, title_id, moving_icon] {
-                                     if (moving_icon) {
-                                         SetMovingIcon(title_id, *moving_icon);
+                                     if (moving_icon && !SetMovingIcon(title_id, *moving_icon)) {
+                                         ArchiveNotice(this, tr("Edit title and icon"),
+                                                       MovingIconLost(), ArchiveTone::Warning);
                                      }
                                      if (QtCommon::Game::RemoveCustomArtwork(title_id)) {
                                          game_list->OnCustomArtworkChanged(title_id);
@@ -7702,10 +7716,16 @@ void MainWindow::WriteArchiveFromSettings(u64 title_id, const std::string& game_
             if (nx_metadata_write_in_progress) {
                 ArchiveNotice(this, tr("NX Archive"), busy);
             } else if (CanWriteNxMetadata()) {
-                nx_artwork_title_id = title_id;
-                nx_artwork_moving_icon = moving_icon;
-                nx_tools->SetNxIcon(game_path, *icon,
-                                    [this] { return PrepareNxMetadataWrite(); });
+                // Kept for the write's end only once the write starts: a request refused before
+                // then leaves nothing for a later write to use.
+                nx_tools->SetNxIcon(game_path, *icon, [this, title_id, moving_icon] {
+                    if (!PrepareNxMetadataWrite()) {
+                        return false;
+                    }
+                    nx_artwork_title_id = title_id;
+                    nx_artwork_moving_icon = moving_icon;
+                    return true;
+                });
             }
         }
 #endif

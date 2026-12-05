@@ -2134,9 +2134,10 @@ void Home::PlayChosenMusic() {
 
 void Home::CheckPlayerOne(bool startup) {
     if (input_subsystem == nullptr || !isVisible() || controllers || !controllers_editable ||
-        (input_allowed && !input_allowed())) {
+        (input_allowed && !input_allowed()) || QApplication::activeModalWidget() != nullptr) {
         // Never while a game is open (in front or suspended), as on the Controllers page; that
-        // page lets controllers join itself.
+        // page lets controllers join itself. Nor under a dialog (Settings' controls may have
+        // edits not yet applied): the device list is looked at again once it closes.
         return;
     }
     std::vector<Common::ParamPackage> pads;
@@ -2186,6 +2187,7 @@ void Home::CheckPlayerOne(bool startup) {
     const auto bindings = [](const Settings::PlayerInput& player) {
         std::vector<std::string> all(player.buttons.begin(), player.buttons.end());
         all.insert(all.end(), player.analogs.begin(), player.analogs.end());
+        all.insert(all.end(), player.motions.begin(), player.motions.end());
         return all;
     };
     // A controller Lichii chose itself, with its bindings as Lichii set them: replacing it

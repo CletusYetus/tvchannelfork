@@ -160,6 +160,10 @@ QVariant TextEntry::inputMethodQuery(Qt::InputMethodQuery query) const {
     if (query == Qt::ImCursorPosition || query == Qt::ImAnchorPosition) {
         return static_cast<int>(text.size());
     }
+    if (query == Qt::ImCursorRectangle) {
+        // The input method's candidate list opens by the caret.
+        return QRectF(Canvas::ToReal(this, caret_rect));
+    }
     return QWidget::inputMethodQuery(query);
 }
 
@@ -179,6 +183,9 @@ void TextEntry::Press(int r, int c) {
         if (!preedit.isEmpty()) {
             // What an input method is still composing becomes part of the text first.
             QGuiApplication::inputMethod()->commit();
+            if (!preedit.isEmpty()) {
+                return; // Still composing: the name is taken once that ends.
+            }
         }
         if (!text.trimmed().isEmpty()) {
             emit Accepted(text.trimmed());
@@ -324,8 +331,14 @@ void TextEntry::paintEvent(QPaintEvent*) {
             std::max(text_rect.left(), shown_end - p.fontMetrics().horizontalAdvance(preedit));
         p.fillRect(QRectF(start, field.center().y() + 20, shown_end - start, 2), Theme::Ink());
     }
-    const qreal caret_x = shown_end + 3;
-    p.fillRect(QRectF(caret_x, field.center().y() - 22, 3, 44), Theme::Focus());
+    const QRectF caret(shown_end + 3, field.center().y() - 22, 3, 44);
+    p.fillRect(caret, Theme::Focus());
+    if (caret != caret_rect) {
+        caret_rect = caret;
+        if (hasFocus()) {
+            QGuiApplication::inputMethod()->update(Qt::ImCursorRectangle);
+        }
+    }
 
     for (int r = 0; r < RowCount(); ++r) {
         for (int c = 0; c < ColumnCount(r); ++c) {

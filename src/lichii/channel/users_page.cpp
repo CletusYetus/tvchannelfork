@@ -192,9 +192,11 @@ UsersPage::UsersPage(Service::Account::ProfileManager& manager_, QWidget* parent
 
 void UsersPage::SetEditable(bool editable_) {
     editable = editable_;
-    // An editor open now can't save any more. One waiting on a dialog of its own drops its
-    // result when that dialog closes.
-    if (!editable && child && QApplication::activeModalWidget() == nullptr) {
+    // An editor of the user's profile open now can't save any more; one waiting on a dialog of
+    // its own drops its result when that dialog closes. The birthday is Lichii's own setting,
+    // not the profile's: its picker stays.
+    if (!editable && child && !qobject_cast<DatePicker*>(child.data()) &&
+        QApplication::activeModalWidget() == nullptr) {
         Motion::FadeOutAndDelete(child);
         child = nullptr;
     }
@@ -404,11 +406,15 @@ void UsersPage::ChangeName() {
             CloseChild();
             return;
         }
-        const bool changed = Users::SetName(manager, uuid, name);
-        CloseChild();
-        if (changed) {
-            emit Changed();
+        if (!Users::SetName(manager, uuid, name)) {
+            // The keyboard stays open with the name, to try again or cancel.
+            QMessageBox::warning(this, tr("Name not changed"),
+                                 tr("The user list couldn't be saved, so the name stays as it "
+                                    "was."));
+            return;
         }
+        CloseChild();
+        emit Changed();
     });
     OpenChild(entry);
 }
@@ -423,10 +429,6 @@ void UsersPage::ChangeBirthday() {
     auto* picker = new DatePicker(tr("Birthday"), shown.month(), shown.day(), this);
     connect(picker, &DatePicker::Cancelled, this, &UsersPage::CloseChild);
     connect(picker, &DatePicker::Accepted, this, [this](int month, int day) {
-        if (!editable) {
-            CloseChild();
-            return;
-        }
         UISettings::values.channel_birthday.SetValue(
             QStringLiteral("%1-%2")
                 .arg(month, 2, 10, QLatin1Char('0'))
@@ -511,6 +513,10 @@ void UsersPage::keyPressEvent(QKeyEvent* event) {
             forwarding = false;
         }
         event->accept();
+        return;
+    }
+    if (event->key() == Qt::Key_Tab || event->key() == Qt::Key_Backtab) {
+        event->accept(); // Taken here, so it never reaches what is behind and moves the focus.
         return;
     }
     const int count = static_cast<int>(Action::Count);
