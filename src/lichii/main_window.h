@@ -558,8 +558,10 @@ private:
                           const QString& title, const QPixmap& icon,
                           std::function<void()> on_success = {});
     /// An icon picked in Game Settings goes into the NUP or NX file; edit opens the file's editor.
+    /// moving_icon, if set, replaces the Channel tiles' moving icon once the icon is written.
     void WriteArchiveFromSettings(u64 title_id, const std::string& game_path,
-                                  const std::optional<QByteArray>& icon, bool edit);
+                                  const std::optional<QByteArray>& icon,
+                                  const std::optional<QString>& moving_icon, bool edit);
     void OnGameListNxTool(const std::string& game_path, void (NxTools::*tool)(const std::string&));
     void OnGameListEditNxMetadata(const std::string& game_path);
     bool CanWriteNxMetadata();
@@ -806,6 +808,7 @@ private:
     bool nx_metadata_write_in_progress = false;
     /// The game whose local artwork goes once its icon is written into its NX archive.
     u64 nx_artwork_title_id{};
+    std::optional<QString> nx_artwork_moving_icon; // Its moving icon, set with it.
     std::string nup_source_path;
 
     // Last game booted, used for multi-process apps

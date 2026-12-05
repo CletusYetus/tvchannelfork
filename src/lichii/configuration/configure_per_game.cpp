@@ -2590,6 +2590,8 @@ bool ConfigurePerGame::SaveCustomMetadata(bool show_error) {
         // which would hide it, is removed when the write succeeds.
         archive_icon = EncodeArchiveIcon(pending_custom_icon, pending_custom_icon.rect());
         pending_custom_icon = {};
+        // Its moving copy changes only when the game file has the icon.
+        archive_moving_icon = std::exchange(pending_moving_icon, QString{});
     } else if (!pending_custom_icon.isNull()) {
         if (!QtCommon::Game::SaveCustomArtwork(title_id, pending_custom_icon)) {
             if (show_error) {
@@ -2605,7 +2607,7 @@ bool ConfigurePerGame::SaveCustomMetadata(bool show_error) {
         UISettings::values.is_game_list_reload_pending.exchange(true);
         emit CustomArtworkChanged(title_id);
     }
-    if (icon_staged) {
+    if (icon_staged && !icon_in_file) {
         // The moving copy of the icon, used only by the Channel tiles, once the icon is saved.
         if (pending_moving_icon.isEmpty()) {
             Channel::Art::ClearAnimated(title_id, Channel::Art::Slot::Icon);

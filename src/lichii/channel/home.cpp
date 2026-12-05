@@ -685,11 +685,18 @@ void Home::Rebuild() {
     tiles = std::move(next);
     PadBlanks();
     selected = 0;
+    bool kept = false;
     for (int i = 0; i < tiles.size(); ++i) {
         if (tiles[i].path == keep) {
             selected = i;
+            kept = true;
             break;
         }
+    }
+    if (!kept) {
+        // The carried tile left the library: the tile focused instead isn't picked up.
+        carrying = false;
+        mouse_dragging = false;
     }
     page = std::clamp(page, 0, PageCount() - 1);
     if (zone == Zone::Grid && !tiles.isEmpty() && selected / Grid::PageSize(Shape()) != page) {
