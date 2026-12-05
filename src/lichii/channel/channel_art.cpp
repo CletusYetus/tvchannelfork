@@ -88,27 +88,23 @@ bool CopyTo(const QString& stem, const std::array<const char*, N>& suffixes,
         return false;
     }
     const QString target = stem + QLatin1Char('.') + suffix;
-    const QString temporary = target + QStringLiteral(".part");
-    const QString backup = target + QStringLiteral(".old");
-    QFile::remove(temporary);
-    if (!QFile::copy(source, temporary)) {
+    // Written beside the earlier file and swapped in at once: until then, and if anything
+    // fails, the earlier file stays as it was.
+    QFile in(source);
+    QSaveFile out(target);
+    if (!in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly)) {
         return false;
     }
-    // The earlier file with the same suffix moves aside, and comes back if the rename fails.
-    QFile::remove(backup);
-    const bool had_target = QFile::exists(target);
-    if (had_target && !QFile::rename(target, backup)) {
-        QFile::remove(temporary);
-        return false;
-    }
-    if (!QFile::rename(temporary, target)) {
-        if (had_target) {
-            QFile::rename(backup, target);
+    while (!in.atEnd()) {
+        const QByteArray chunk = in.read(qint64{1} << 20);
+        if (chunk.isEmpty() || out.write(chunk) != chunk.size()) {
+            out.cancelWriting();
+            break;
         }
-        QFile::remove(temporary);
+    }
+    if (!out.commit()) {
         return false;
     }
-    QFile::remove(backup);
     // Copies under the other suffixes go only now that the new file is in place.
     for (const char* other : suffixes) {
         if (suffix != QLatin1String(other)) {

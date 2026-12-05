@@ -699,7 +699,11 @@ void Home::Rebuild() {
         mouse_dragging = false;
     }
     page = std::clamp(page, 0, PageCount() - 1);
-    if (zone == Zone::Grid && !tiles.isEmpty() && selected / Grid::PageSize(Shape()) != page) {
+    if (carrying) {
+        // The carried tile stays the focus: the page follows it if it moved.
+        page = selected / Grid::PageSize(Shape());
+    } else if (zone == Zone::Grid && !tiles.isEmpty() &&
+               selected / Grid::PageSize(Shape()) != page) {
         const int entry = Grid::EnterPage(page, 0, static_cast<int>(tiles.size()), Shape());
         if (entry >= 0) {
             selected = entry;

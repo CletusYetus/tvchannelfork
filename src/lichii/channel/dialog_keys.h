@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QKeyEvent>
+#include <QPointer>
 #include <QWidget>
 
 namespace Channel {
@@ -56,10 +57,14 @@ inline bool SendKeyToDialog(const QWidget* window, Qt::Key key) {
     const Qt::KeyboardModifiers modifiers =
         sent == Qt::Key_Backtab ? Qt::ShiftModifier : Qt::NoModifier;
     const QString text = sent == Qt::Key_Space ? QStringLiteral(" ") : QString{};
+    // The press may close what had the focus (Escape, or a button that closes the dialog).
+    const QPointer<QWidget> receiver = focus;
     QKeyEvent press(QEvent::KeyPress, sent, modifiers, text);
-    QCoreApplication::sendEvent(focus, &press);
-    QKeyEvent release(QEvent::KeyRelease, sent, modifiers, text);
-    QCoreApplication::sendEvent(focus, &release);
+    QCoreApplication::sendEvent(receiver, &press);
+    if (receiver) {
+        QKeyEvent release(QEvent::KeyRelease, sent, modifiers, text);
+        QCoreApplication::sendEvent(receiver, &release);
+    }
     return true;
 }
 
