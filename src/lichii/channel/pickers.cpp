@@ -416,14 +416,12 @@ QImage LoadThumb(const QString& path, int side) {
     reader.setAutoTransform(true);
     const QSize size = reader.size();
     if (size.isValid()) {
-        // Filling the square, then only the square: a very long picture keeps no unused pixels.
-        const QSize scaled =
-            size.scaled(side, side, Qt::KeepAspectRatioByExpanding).expandedTo(QSize(1, 1));
-        reader.setScaledSize(scaled);
-        reader.setScaledClipRect(QRect((scaled.width() - std::min(side, scaled.width())) / 2,
-                                       (scaled.height() - std::min(side, scaled.height())) / 2,
-                                       std::min(side, scaled.width()),
-                                       std::min(side, scaled.height())));
+        // The middle square, cropped before it is scaled: a very long picture never scales to a
+        // huge copy first, and keeps no pixels the card doesn't show.
+        const int square = std::max(1, std::min(size.width(), size.height()));
+        reader.setClipRect(QRect((size.width() - square) / 2, (size.height() - square) / 2,
+                                 square, square));
+        reader.setScaledSize(QSize(side, side));
     }
     return reader.read();
 }

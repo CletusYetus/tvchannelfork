@@ -667,6 +667,9 @@ private:
     QImage paused_frame;
     bool audio_muted_before_suspend = false;
     Settings::LauncherStyle active_launcher_style{Settings::LauncherStyle::Spotlight};
+    // Basic, chosen while the Lichii window is open: it is shown after a restart, since its
+    // library and filter bar are built for the old window when Lichii starts.
+    std::optional<Settings::LauncherStyle> restart_style;
     bool home_library_available = false;
     // Set once the configured NAND's users are loaded at startup.
     bool profiles_ready = false;

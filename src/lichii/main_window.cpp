@@ -5235,6 +5235,16 @@ void MainWindow::SetHomeInlineEmulation(bool running) {
 }
 
 void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
+    if (style == Settings::LauncherStyle::Classic && !UISettings::ClassicWindow() && isVisible()) {
+        // Basic comes with the old window: the home shown now stays until Lichii restarts.
+        restart_style = style;
+        if (UISettings::values.alternate_home_screens.GetValue()) {
+            UISettings::values.launcher_style = style;
+        }
+        QTimer::singleShot(0, this, &MainWindow::OfferRestartForWindowLook);
+        return;
+    }
+    restart_style.reset();
     const auto show_page = [this](QWidget* page) {
         home_stack->setCurrentWidget(page);
         for (int i = 0; i < home_stack->count(); ++i) {
@@ -5496,7 +5506,8 @@ void MainWindow::RefreshClassicStatusBar() {
 }
 
 void MainWindow::OfferRestartForWindowLook() {
-    const bool classic = active_launcher_style == Settings::LauncherStyle::Classic;
+    const bool classic = restart_style.value_or(active_launcher_style) ==
+                         Settings::LauncherStyle::Classic;
     if (classic == UISettings::ClassicWindow()) {
         return;
     }
@@ -5546,7 +5557,7 @@ void MainWindow::ShowLauncherStyleChooser(bool startup) {
                                       ? build
                                       : UISettings::values.launcher_style_asked_release.GetValue();
                 ApplyLauncherStyle(style);
-                config->SaveLauncherStyle(active_launcher_style,
+                config->SaveLauncherStyle(restart_style.value_or(active_launcher_style),
                                           asked == Channel::NeverAsked ? build : asked);
             });
 }
@@ -5596,7 +5607,8 @@ void MainWindow::SetChannelGameState(int state) {
         }
         // A home screen change made while the game was open applies now.
         QTimer::singleShot(0, this, [this] {
-            if (!emulation_running && SavedLauncherStyle() != active_launcher_style) {
+            if (!emulation_running && SavedLauncherStyle() != active_launcher_style &&
+                SavedLauncherStyle() != restart_style) {
                 ApplyLauncherStyle(SavedLauncherStyle());
             }
         });
@@ -6132,9 +6144,13 @@ void MainWindow::OnConfigure() {
     InitializeHotkeys();
 
     // An open game keeps its home screen (and its tile and Resume there) until it closes; the
-    // change applies then. This covers Reset to Defaults too.
-    if (!emulation_running && SavedLauncherStyle() != active_launcher_style) {
+    // change applies then. This covers Reset to Defaults too. Basic waiting for a restart isn't
+    // offered again.
+    if (!emulation_running && SavedLauncherStyle() != active_launcher_style &&
+        SavedLauncherStyle() != restart_style) {
         ApplyLauncherStyle(SavedLauncherStyle());
+    } else if (SavedLauncherStyle() == active_launcher_style) {
+        restart_style.reset(); // Changed back before restarting.
     }
     if (channel_home) {
         channel_home->Refresh();
