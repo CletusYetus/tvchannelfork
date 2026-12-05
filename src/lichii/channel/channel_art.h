@@ -94,6 +94,7 @@ private:
     struct Entry {
         std::unique_ptr<QMovie> movie;
         QImage still;
+        qsizetype bytes = 0; // What its first frame keeps decoded.
         bool missing = true;
         mutable qint64 last_used = 0; // When a frame was last asked for, on `clock`.
         mutable bool idle = false;    // Paused because nothing showed it lately.
@@ -110,6 +111,7 @@ private:
     void PauseUnseen();
 
     QHash<QString, std::shared_ptr<Entry>> entries;
+    qsizetype entry_bytes = 0; // All entries' `bytes`.
     bool active = false;
     bool frame_pending = false;
     QElapsedTimer clock;

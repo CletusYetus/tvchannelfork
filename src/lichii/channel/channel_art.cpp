@@ -341,6 +341,9 @@ Player& Player::Instance() {
 namespace {
 // A moving picture nothing asked a frame of for this long stops decoding until it shows again.
 constexpr qint64 UnseenMs = 1500;
+// The decoded pictures kept for reuse. Past this the least recently shown are read again when
+// they next show.
+constexpr qsizetype EntryBudget = qsizetype{256} * 1024 * 1024;
 } // namespace
 
 Player::Player(QObject* parent) : QObject(parent) {
@@ -414,15 +417,28 @@ Player::Entry& Player::Find(const QString& key, const QString& path, int max_sid
             entry->missing = entry->still.isNull();
         }
     }
+    entry->last_used = clock.elapsed();
+    entry->bytes = entry->still.sizeInBytes();
+    entry_bytes += entry->bytes;
+    while (entry_bytes > EntryBudget && !entries.isEmpty()) {
+        auto oldest = entries.begin();
+        for (auto other = entries.begin(); other != entries.end(); ++other) {
+            if ((*other)->last_used < (*oldest)->last_used) {
+                oldest = other;
+            }
+        }
+        entry_bytes -= (*oldest)->bytes;
+        entries.erase(oldest);
+    }
     return **entries.insert(key, std::move(entry));
 }
 
 QImage Player::FrameOf(Entry& entry) const {
+    entry.last_used = clock.elapsed();
     if (entry.missing) {
         return {};
     }
     if (entry.movie != nullptr) {
-        entry.last_used = clock.elapsed();
         if (entry.idle && active) {
             // Shown again: it plays on.
             entry.idle = false;
@@ -488,6 +504,7 @@ void Player::SetActive(bool active_) {
 
 void Player::Reload() {
     entries.clear();
+    entry_bytes = 0;
     emit FrameChanged();
 }
 

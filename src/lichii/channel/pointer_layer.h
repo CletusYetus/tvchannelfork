@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 
 #include <QElapsedTimer>
 #include <QPoint>
@@ -83,6 +84,7 @@ private:
         std::deque<QPointF> trail;
         QPointer<QWidget> hover_target; // The widget the pointer last hovered.
         u64 buttons = 0;
+        std::string source; // The controller `buttons` came from.
         qint64 recentre_since = -1;
         qint64 last_motion = 0;
         int nav_key = 0;       // Direction held on a directly read pad, for key repeat.

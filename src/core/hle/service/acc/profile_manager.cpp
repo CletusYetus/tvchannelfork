@@ -129,9 +129,8 @@ bool ProfileManager::RemoveProfileAndSave(std::size_t index) {
     profiles[index] = ProfileInfo{};
     std::stable_partition(profiles.begin(), profiles.end(),
                           [](const ProfileInfo& profile) { return profile.user_uuid.IsValid(); });
-    if (IsScratch()) {
-        --user_count;
-    }
+    // Both storages: the count follows the profiles, so a replacement can be added at once.
+    --user_count;
     is_save_needed = true;
     if (!WriteUserSaveFile()) {
         profiles = kept_profiles;

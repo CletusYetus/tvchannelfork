@@ -3384,6 +3384,10 @@ bool MainWindow::OnShutdownBegin() {
     QtCommon::system->SetShuttingDown(true);
     status_bar_update_timer.stop();
     resume_timer.stop();
+    // The exit request runs the game on: the logo button can't pause it again meanwhile.
+    guide_timer.stop();
+    guide_was_down = false;
+    chord_since = -1;
     LOG_INFO(Frontend, "Shutdown requested; waiting for emulation thread");
     discord_rpc->Pause();
 
@@ -4682,6 +4686,8 @@ void MainWindow::OnRestartGame() {
 }
 
 void MainWindow::OnPauseGame() {
+    // A resume still waiting for buttons to be let go must not undo this pause later.
+    resume_timer.stop();
     QtCommon::emu_thread->SetRunning(false);
     play_time_manager->Stop();
     UpdateMenuState();
@@ -5627,6 +5633,9 @@ void MainWindow::PollGuideButton() {
 }
 
 void MainWindow::OnGuideButton() {
+    if (QtCommon::system->IsShuttingDown()) {
+        return;
+    }
     using namespace Channel::GameState;
     const auto from = static_cast<State>(channel_game_state);
     const auto result = Transition(from, Event::GuidePress);
@@ -5638,7 +5647,7 @@ void MainWindow::OnGuideButton() {
 }
 
 void MainWindow::OpenPauseOverlay() {
-    if (!emulation_running || pause_overlay) {
+    if (!emulation_running || pause_overlay || QtCommon::system->IsShuttingDown()) {
         return;
     }
     // The frame behind the overlay becomes the suspended tile's picture if the user goes Home.

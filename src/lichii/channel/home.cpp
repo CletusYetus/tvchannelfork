@@ -1961,8 +1961,10 @@ void Home::StartAntic(qint64 now, bool at_will) {
     }
     auto* random = QRandomGenerator::global();
     // The choices: the logo falls, a tile walks off, a tile falls off its hinge, or a TV effect.
+    // A tile that goes missing comes back when its page is left, so only with another page.
+    const bool can_go_missing = !missing_used && PageCount() > 1;
     QList<int> kinds{0, 3};
-    if (!missing_used) {
+    if (can_go_missing) {
         kinds << 1 << 2;
     }
     int pick;
@@ -1970,7 +1972,7 @@ void Home::StartAntic(qint64 now, bool at_will) {
         pick = kinds[random->bounded(static_cast<int>(kinds.size()))];
     } else {
         const int roll = random->bounded(100);
-        pick = roll < 14 ? 0 : (!missing_used && roll < 22) ? (roll < 18 ? 1 : 2) : 3;
+        pick = roll < 14 ? 0 : (can_go_missing && roll < 22) ? (roll < 18 ? 1 : 2) : 3;
     }
     switch (pick) {
     case 0:

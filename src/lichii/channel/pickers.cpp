@@ -12,6 +12,7 @@
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QImageReader>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLocale>
 #include <QMouseEvent>
@@ -64,6 +65,9 @@ TextEntry::TextEntry(const QString& title_, const QString& text_, int max_bytes_
                      QWidget* parent)
     : QWidget(parent), title(title_), text(text_), max_bytes(max_bytes_) {
     setAttribute(Qt::WA_OpaquePaintEvent);
+    // Names in scripts typed through an input method (Japanese, Chinese, Korean) arrive as
+    // committed text, not key presses.
+    setAttribute(Qt::WA_InputMethodEnabled);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
     age.start();
@@ -122,6 +126,27 @@ void TextEntry::Insert(const QString& characters) {
     if (longer.toUtf8().size() <= max_bytes) {
         text = longer;
     }
+}
+
+void TextEntry::inputMethodEvent(QInputMethodEvent* event) {
+    if (!event->commitString().isEmpty()) {
+        Insert(event->commitString());
+        update();
+    }
+    event->accept();
+}
+
+QVariant TextEntry::inputMethodQuery(Qt::InputMethodQuery query) const {
+    if (query == Qt::ImEnabled) {
+        return true;
+    }
+    if (query == Qt::ImSurroundingText) {
+        return text;
+    }
+    if (query == Qt::ImCursorPosition || query == Qt::ImAnchorPosition) {
+        return static_cast<int>(text.size());
+    }
+    return QWidget::inputMethodQuery(query);
 }
 
 void TextEntry::Press(int r, int c) {
@@ -372,7 +397,14 @@ QImage LoadThumb(const QString& path, int side) {
     reader.setAutoTransform(true);
     const QSize size = reader.size();
     if (size.isValid()) {
-        reader.setScaledSize(size.scaled(side, side, Qt::KeepAspectRatioByExpanding));
+        // Filling the square, then only the square: a very long picture keeps no unused pixels.
+        const QSize scaled =
+            size.scaled(side, side, Qt::KeepAspectRatioByExpanding).expandedTo(QSize(1, 1));
+        reader.setScaledSize(scaled);
+        reader.setScaledClipRect(QRect((scaled.width() - std::min(side, scaled.width())) / 2,
+                                       (scaled.height() - std::min(side, scaled.height())) / 2,
+                                       std::min(side, scaled.width()),
+                                       std::min(side, scaled.height())));
     }
     return reader.read();
 }

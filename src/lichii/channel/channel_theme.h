@@ -170,13 +170,18 @@ inline void PaintCached(QPainter& painter, const QRectF& rect, const QImage& ima
                             .arg(pixels.height());
     QPixmap scaled;
     if (!QPixmapCache::find(key, &scaled)) {
-        const QImage fitted =
-            image.scaled(pixels, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        // The middle part, the size of the target.
-        const QImage cropped = fitted.copy((fitted.width() - pixels.width()) / 2,
-                                           (fitted.height() - pixels.height()) / 2,
-                                           pixels.width(), pixels.height());
-        scaled = QPixmap::fromImage(cropped);
+        // The middle part in the target's shape, then scaled to its size.
+        const qreal ratio = static_cast<qreal>(pixels.width()) / pixels.height();
+        QRect middle = image.rect();
+        if (image.width() > image.height() * ratio) {
+            const int width = std::max(1, qRound(image.height() * ratio));
+            middle = QRect((image.width() - width) / 2, 0, width, image.height());
+        } else {
+            const int height = std::max(1, qRound(image.width() / ratio));
+            middle = QRect(0, (image.height() - height) / 2, image.width(), height);
+        }
+        scaled = QPixmap::fromImage(image.copy(middle).scaled(pixels, Qt::IgnoreAspectRatio,
+                                                              Qt::SmoothTransformation));
         QPixmapCache::insert(key, scaled);
     }
     painter.drawPixmap(rect, scaled, QRectF(scaled.rect()));

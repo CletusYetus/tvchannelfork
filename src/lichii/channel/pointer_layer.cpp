@@ -245,6 +245,7 @@ struct Input {
     float yaw = 0;   // Turns per second.
     float pitch = 0; // Turns per second.
     float left_x = 0, left_y = 0, right_x = 0, right_y = 0;
+    std::string source; // Which controller this is, so a slot changing hands is noticed.
 };
 
 std::string EngineOf(const Settings::PlayerInput& player) {
@@ -298,6 +299,7 @@ void PointerLayer::Poll() {
         }
         Input& in = inputs[static_cast<std::size_t>(i)];
         in.connected = true;
+        in.source = "player:" + std::to_string(feed);
         in.buttons = static_cast<u64>(controller->GetNpadButtons().raw);
         const auto motions = controller->GetMotions();
         auto gyro = motions[0].gyro;
@@ -357,6 +359,7 @@ void PointerLayer::Poll() {
         taken[s] = true;
         inputs[s] = Input{true,       true,        pad.buttons,  pad.has_gyro, pad.yaw,
                           pad.pitch,  pad.left_x,  pad.left_y,   pad.right_x,  pad.right_y};
+        inputs[s].source = "pad:" + pad.guid + ":" + std::to_string(pad.port);
     }
 
     for (int i = 0; i < MaxPlayers; ++i) {
@@ -376,7 +379,10 @@ void PointerLayer::Poll() {
         }
 
         const u64 buttons = in.buttons;
-        u64 pressed = prime ? 0 : (buttons & ~player.buttons);
+        // Another controller took this slot: what it holds now isn't a new press.
+        const bool fresh = prime || player.source != in.source;
+        player.source = in.source;
+        u64 pressed = fresh ? 0 : (buttons & ~player.buttons);
         player.buttons = buttons;
         if (joining && in.direct) {
             player.nav_key = 0;
@@ -398,7 +404,7 @@ void PointerLayer::Poll() {
             }
         }
         const auto navigate = [&] {
-            if (prime || nav == 0) {
+            if (fresh || nav == 0) {
                 player.nav_key = nav;
                 return;
             }
