@@ -257,10 +257,11 @@ void UsersPage::PressCard(int card) {
     Sounds::Click();
     if (IsAddCard(card)) {
         const auto uuid = Common::UUID::MakeRandom();
-        if (manager.CreateNewUser(uuid, Users::NextDefaultName(manager).toStdString()).IsError()) {
+        // Only a user that is saved is added: one that would be gone after a restart isn't.
+        if (!manager.CreateNewUserAndSave(uuid, Users::NextDefaultName(manager).toStdString())) {
+            update();
             return;
         }
-        manager.WriteUserSaveFile();
         Users::SaveAvatar(uuid, Users::DefaultAvatar(256));
         if (const auto index = manager.GetUserIndex(uuid)) {
             selected = static_cast<int>(*index);

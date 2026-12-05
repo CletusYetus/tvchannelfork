@@ -112,6 +112,8 @@ public:
     /// Removes the profile and saves profiles.dat. Only once the save succeeds is the profile's
     /// Nextendo account cleared; if it fails, every profile stays as it was and this is false.
     bool RemoveProfileAndSave(std::size_t index);
+    /// Creates a user and saves the list. If the list can't be saved, it stays as it was.
+    bool CreateNewUserAndSave(Common::UUID uuid, const std::string& username);
 
     bool SetProfileBase(Common::UUID uuid, const ProfileBase& profile_new);
     bool SetProfileBaseAndData(Common::UUID uuid, const ProfileBase& profile_new,

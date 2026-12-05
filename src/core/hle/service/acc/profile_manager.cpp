@@ -144,6 +144,22 @@ bool ProfileManager::RemoveProfileAndSave(std::size_t index) {
     return true;
 }
 
+bool ProfileManager::CreateNewUserAndSave(UUID uuid, const std::string& username) {
+    const auto kept_profiles = profiles;
+    const auto kept_count = user_count;
+    const bool kept_save_needed = is_save_needed;
+    if (CreateNewUser(uuid, username).IsError()) {
+        return false;
+    }
+    if (!WriteUserSaveFile()) {
+        profiles = kept_profiles;
+        user_count = kept_count;
+        is_save_needed = kept_save_needed;
+        return false;
+    }
+    return true;
+}
+
 void ProfileManager::RemoveAllProfiles()
 {
     user_count = 0;

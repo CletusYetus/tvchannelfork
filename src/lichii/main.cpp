@@ -21,6 +21,9 @@
 #ifdef __unix__
 #include "qt_common/gui_settings.h"
 #endif
+#ifdef __linux__
+#include "frontend_common/update_installer.h"
+#endif
 
 #ifndef _WIN32
 #include <sys/resource.h>
@@ -223,7 +226,37 @@ int main(int argc, char* argv[]) {
         if (MainWindow::restart_requested) {
             // Started only now that this one has shut down, so the two never share the user folder.
             // No arguments: a game named at the first start isn't started again.
-            if (!QProcess::startDetached(QCoreApplication::applicationFilePath(), {})) {
+            QProcess next;
+            next.setProgram(QCoreApplication::applicationFilePath());
+#ifdef __linux__
+            // In an AppImage this executable is in its mount, which goes with this process: the
+            // AppImage starts again, without what its runtime set for this one (as the updater).
+            if (const QString appimage = qEnvironmentVariable("APPIMAGE"); !appimage.isEmpty()) {
+                auto environment = QProcessEnvironment::systemEnvironment();
+                const QString app_dir = environment.value(QStringLiteral("APPDIR"));
+                if (!app_dir.isEmpty()) {
+                    for (const auto& key : environment.keys()) {
+                        const QString value = environment.value(key);
+                        if (!value.contains(app_dir)) {
+                            continue;
+                        }
+                        const auto stripped = UpdateInstaller::StripPathListEntries(
+                            value.toStdString(), app_dir.toStdString());
+                        if (stripped.empty()) {
+                            environment.remove(key);
+                        } else {
+                            environment.insert(key, QString::fromStdString(stripped));
+                        }
+                    }
+                }
+                for (const char* key : {"APPDIR", "APPIMAGE", "ARGV0", "OWD"}) {
+                    environment.remove(QString::fromLatin1(key));
+                }
+                next.setProgram(appimage);
+                next.setProcessEnvironment(environment);
+            }
+#endif
+            if (!next.startDetached()) {
                 Spotlight::StartupPrompt::Notify(
                     nullptr, Spotlight::StartupPrompt::Tone::Error,
                     QObject::tr("Lichii could not restart"),
