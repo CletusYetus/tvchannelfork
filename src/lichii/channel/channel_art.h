@@ -25,6 +25,9 @@ namespace Channel::Art {
 
 enum class Slot { Icon, Banner };
 
+// A WebP over 64 MiB: Qt reads a whole WebP into memory as soon as it is asked anything about
+// it, so one this big is never opened.
+bool TooBigToOpen(const QString& path);
 // Reads a picture of any size Qt can open, scaled down to fit `fit`. Null when unreadable.
 QImage Load(const QString& path, QSize fit);
 // True for a file with more than one frame.
@@ -32,7 +35,8 @@ bool IsAnimated(const QString& path);
 // The file dialog filter for pictures, GIFs included.
 QString Filter();
 // For a picture over 8 MiB or bigger than 4K (3840 x 2160), asks whether to go on with it.
-// True to continue (and for any smaller picture), false when Back is pressed.
+// True to continue (and for any smaller picture), false when Back is pressed. One too big to
+// open is refused with a message.
 bool ConfirmLarge(QWidget* parent, const QString& path);
 
 // The moving picture saved for a game, or an empty string.

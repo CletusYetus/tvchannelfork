@@ -418,6 +418,9 @@ std::vector<QString> FindPictures() {
 }
 
 QImage LoadThumb(const QString& path, int side) {
+    if (Art::TooBigToOpen(path)) {
+        return {};
+    }
     QImageReader reader(path);
     reader.setAutoTransform(true);
     const QSize size = reader.size();

@@ -114,9 +114,37 @@ bool CopyTo(const QString& stem, const std::array<const char*, N>& suffixes,
     return true;
 }
 
+// The first bytes of a file, read without a decoder.
+QByteArray Head(const QString& path, qint64 bytes) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.read(bytes) : QByteArray{};
+}
+
+bool IsWebp(const QByteArray& head) {
+    return head.size() >= 12 && head.startsWith("RIFF") && head.mid(8, 4) == "WEBP";
+}
+
+// A GIF's logical screen: its decoder's canvas has that size, whatever its first frame's.
+QSize GifScreen(const QByteArray& head) {
+    if (head.size() < 10 || !(head.startsWith("GIF87a") || head.startsWith("GIF89a"))) {
+        return {};
+    }
+    const auto byte = [&head](int i) { return static_cast<int>(static_cast<uchar>(head[i])); };
+    return QSize(byte(6) | (byte(7) << 8), byte(8) | (byte(9) << 8));
+}
+
+constexpr qint64 MaxWebpBytes = qint64{64} * 1024 * 1024;
+
 } // namespace
 
+bool TooBigToOpen(const QString& path) {
+    return QFileInfo(path).size() > MaxWebpBytes && IsWebp(Head(path, 12));
+}
+
 QImage Load(const QString& path, QSize fit) {
+    if (TooBigToOpen(path)) {
+        return {};
+    }
     QImageReader reader(path);
     reader.setAutoTransform(true);
     reader.setDecideFormatFromContent(true);
@@ -136,6 +164,9 @@ QImage Load(const QString& path, QSize fit) {
 }
 
 bool IsAnimated(const QString& path) {
+    if (TooBigToOpen(path)) {
+        return false;
+    }
     QImageReader reader(path);
     reader.setDecideFormatFromContent(true);
     return reader.supportsAnimation() && reader.imageCount() != 1;
@@ -150,6 +181,13 @@ bool ConfirmLarge(QWidget* parent, const QString& path) {
     constexpr int Wide = 3840;
     constexpr int Tall = 2160;
     const qint64 bytes = QFileInfo(path).size();
+    if (TooBigToOpen(path)) {
+        QMessageBox::warning(parent, QObject::tr("Large Image"),
+                             QObject::tr("This picture is too large to use: %1 MB. WebP "
+                                         "pictures can be up to 64 MB.")
+                                 .arg(bytes / (1024.0 * 1024.0), 0, 'f', 1));
+        return false;
+    }
     QImageReader reader(path);
     reader.setDecideFormatFromContent(true);
     const QSize size = reader.size();
@@ -414,9 +452,13 @@ Player::Entry& Player::Find(const QString& key, const QString& path, int max_sid
             QImageReader reader(path);
             reader.setDecideFormatFromContent(true);
             const QSize size = reader.size();
-            // A decoder keeps a canvas at full size, and the WebP one keeps the whole file too.
-            qsizetype cost = size.isValid() ? qsizetype{size.width()} * size.height() * 4 : 0;
-            if (reader.format() == "webp") {
+            // A decoder keeps a canvas at full size (a GIF's as big as its logical screen),
+            // and the WebP one keeps the whole file too.
+            const QByteArray head = Head(path, 12);
+            const QSize canvas = size.expandedTo(GifScreen(head)); // Either may be unknown (-1).
+            qsizetype cost =
+                canvas.isValid() ? qsizetype{canvas.width()} * canvas.height() * 4 : 0;
+            if (IsWebp(head)) {
                 cost += static_cast<qsizetype>(QFileInfo(path).size());
             }
             // Opened only with room beside what shows; otherwise its first frame stays still.
