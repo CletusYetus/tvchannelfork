@@ -5,6 +5,7 @@
 
 #include <fmt/format.h>
 
+#include <QApplication>
 #include <QCoreApplication>
 #include <QDate>
 #include <QDateTime>
@@ -191,6 +192,12 @@ UsersPage::UsersPage(Service::Account::ProfileManager& manager_, QWidget* parent
 
 void UsersPage::SetEditable(bool editable_) {
     editable = editable_;
+    // An editor open now can't save any more. One waiting on a dialog of its own drops its
+    // result when that dialog closes.
+    if (!editable && child && QApplication::activeModalWidget() == nullptr) {
+        Motion::FadeOutAndDelete(child);
+        child = nullptr;
+    }
     update();
 }
 
@@ -318,7 +325,15 @@ void UsersPage::ChangePicture() {
     auto* picker = new PicturePicker(this);
     connect(picker, &PicturePicker::Cancelled, this, &UsersPage::CloseChild);
     connect(picker, &PicturePicker::Chosen, this, [this, uuid = *uuid](const QString& path) {
+        if (!editable) {
+            CloseChild();
+            return;
+        }
         if (!Art::ConfirmLarge(this, path)) {
+            return;
+        }
+        if (!editable) {
+            CloseChild(); // Read-only since it asked.
             return;
         }
         const QImage image = Art::Load(path, QSize(1024, 1024));
@@ -385,6 +400,10 @@ void UsersPage::ChangeName() {
     auto* entry = new TextEntry(tr("User name"), Users::Name(manager, *uuid), 32, this);
     connect(entry, &TextEntry::Cancelled, this, &UsersPage::CloseChild);
     connect(entry, &TextEntry::Accepted, this, [this, uuid = *uuid](const QString& name) {
+        if (!editable) {
+            CloseChild();
+            return;
+        }
         const bool changed = Users::SetName(manager, uuid, name);
         CloseChild();
         if (changed) {
@@ -404,6 +423,10 @@ void UsersPage::ChangeBirthday() {
     auto* picker = new DatePicker(tr("Birthday"), shown.month(), shown.day(), this);
     connect(picker, &DatePicker::Cancelled, this, &UsersPage::CloseChild);
     connect(picker, &DatePicker::Accepted, this, [this](int month, int day) {
+        if (!editable) {
+            CloseChild();
+            return;
+        }
         UISettings::values.channel_birthday.SetValue(
             QStringLiteral("%1-%2")
                 .arg(month, 2, 10, QLatin1Char('0'))
@@ -432,8 +455,8 @@ void UsersPage::DeleteUser() {
     box.setDefaultButton(cancel);
     box.setEscapeButton(cancel);
     box.exec();
-    if (box.clickedButton() != remove) {
-        return;
+    if (box.clickedButton() != remove || !editable) {
+        return; // Also when the page became read-only while it asked.
     }
     // As Settings > Profiles deletes a profile: sign it out of Nextendo, then remove it.
     const auto account = Common::Nextendo::LoadAccount(*uuid);
