@@ -337,8 +337,9 @@ Player& Player::Instance() {
 namespace {
 // A moving picture nothing asked a frame of for this long stops decoding until it shows again.
 constexpr qint64 UnseenMs = 1500;
-// The decoded pictures kept for reuse. Past this the least recently shown are read again when
-// they next show.
+// The decoded pictures kept for reuse. Past this the least recently shown, of those not showing
+// now, are read again when they next show; a moving picture without room beside what shows
+// stays still.
 constexpr qsizetype EntryBudget = qsizetype{256} * 1024 * 1024;
 } // namespace
 
@@ -417,18 +418,30 @@ Player::Entry& Player::Find(const QString& key, const QString& path, int max_sid
             entry->missing = entry->still.isNull();
         }
     }
-    entry->last_used = clock.elapsed();
+    const qint64 now = clock.elapsed();
+    entry->last_used = now;
     entry->bytes = entry->still.sizeInBytes() + decoder_bytes;
     entry_bytes += entry->bytes;
-    while (entry_bytes > EntryBudget && !entries.isEmpty()) {
-        auto oldest = entries.begin();
+    while (entry_bytes > EntryBudget) {
+        // What shows now stays: pictures on screen together never evict each other.
+        auto oldest = entries.end();
         for (auto other = entries.begin(); other != entries.end(); ++other) {
-            if ((*other)->last_used < (*oldest)->last_used) {
+            if (now - (*other)->last_used > UnseenMs &&
+                (oldest == entries.end() || (*other)->last_used < (*oldest)->last_used)) {
                 oldest = other;
             }
         }
+        if (oldest == entries.end()) {
+            break;
+        }
         entry_bytes -= (*oldest)->bytes;
         entries.erase(oldest);
+    }
+    if (entry_bytes > EntryBudget && entry->movie != nullptr) {
+        // No room beside what shows: its first frame stays, without a decoder.
+        entry->movie.reset();
+        entry->bytes -= decoder_bytes;
+        entry_bytes -= decoder_bytes;
     }
     return **entries.insert(key, std::move(entry));
 }
