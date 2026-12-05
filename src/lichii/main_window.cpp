@@ -5235,8 +5235,10 @@ void MainWindow::SetHomeInlineEmulation(bool running) {
 }
 
 void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
-    if (style == Settings::LauncherStyle::Classic && !UISettings::ClassicWindow() && isVisible()) {
-        // Basic comes with the old window: the home shown now stays until Lichii restarts.
+    if ((style == Settings::LauncherStyle::Classic) != UISettings::ClassicWindow() &&
+        isVisible()) {
+        // Basic comes with the old window and the rest with the Lichii window: across that
+        // line, the home shown now stays until Lichii restarts.
         restart_style = style;
         if (UISettings::values.alternate_home_screens.GetValue()) {
             UISettings::values.launcher_style = style;
@@ -6144,7 +6146,7 @@ void MainWindow::OnConfigure() {
     InitializeHotkeys();
 
     // An open game keeps its home screen (and its tile and Resume there) until it closes; the
-    // change applies then. This covers Reset to Defaults too. Basic waiting for a restart isn't
+    // change applies then. This covers Reset to Defaults too. A home waiting for a restart isn't
     // offered again.
     if (!emulation_running && SavedLauncherStyle() != active_launcher_style &&
         SavedLauncherStyle() != restart_style) {

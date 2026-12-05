@@ -709,6 +709,15 @@ void Home::Rebuild() {
             selected = entry;
         }
     }
+    if (PageCount() <= 1) {
+        // A tile that walked off comes back when its page is left: with one page left, now.
+        missing_path.clear();
+        if (antic.kind == Antic::Kind::Walk || antic.kind == Antic::Kind::Hinge) {
+            antic = {};
+        }
+    } else {
+        PageChanged(); // Also back if the refresh moved it to another page.
+    }
     for (const auto& tile : tiles) {
         if (tile.program_id != 0) {
             Spotlight::HeroArt::Instance().Request(tile.program_id, tile.title);
