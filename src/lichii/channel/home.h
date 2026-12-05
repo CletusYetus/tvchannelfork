@@ -205,6 +205,8 @@ private:
     void AnticTransform(const QRectF& r, qint64 now, QTransform& transform, qreal& legs,
                         qreal& stride) const;
     int PageCount() const;
+    // How far a page change still moves the tiles across, in canvas units.
+    qreal SlideOffset() const;
     int TileAt(QPoint position) const;
     int BarButtonAt(QPoint position) const;
     void Select(int index);

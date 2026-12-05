@@ -941,11 +941,19 @@ bool Home::HasOverlay() const {
     return banner || controllers || multiplayer || users;
 }
 
+qreal Home::SlideOffset() const {
+    return slide.state() == QAbstractAnimation::Running
+               ? slide.currentValue().toReal() * slide_from * Canvas::Width(this) * 0.25
+               : 0.0;
+}
+
 int Home::TileAt(QPoint position) const {
     const auto shape = Shape();
     const int first = page * Grid::PageSize(shape);
+    // Where the tiles show now, also while a page change slides them in.
+    const QPointF shown = QPointF(position) - QPointF(SlideOffset(), 0.0);
     for (int slot = 0; slot < Grid::PageSize(shape); ++slot) {
-        if (first + slot < tiles.size() && TileRect(slot).contains(position)) {
+        if (first + slot < tiles.size() && TileRect(slot).contains(shown)) {
             return first + slot;
         }
     }
@@ -1235,10 +1243,10 @@ void Home::OpenBanner(int index) {
                       .arg(QString::fromStdString(
                           PlayTime::PlayTimeManager::GetReadablePlayTime(seconds)))
                 : QString{};
-    // The banner grows out of the tile it opens from, if that tile is on screen.
+    // The banner grows out of the tile it opens from, where it shows, if it is on screen.
     QRectF from;
     if (index / Grid::PageSize(Shape()) == page) {
-        from = TileRect(index % Grid::PageSize(Shape()));
+        from = TileRect(index % Grid::PageSize(Shape())).translated(SlideOffset(), 0.0);
     }
     banner = new Banner(tile, suspended, suspended ? suspended_frame : QImage{}, played, from, this);
     banner->setGeometry(rect());
@@ -2356,9 +2364,7 @@ void Home::paintEvent(QPaintEvent*) {
     const auto shape = Shape();
     const int page_size = Grid::PageSize(shape);
     const int pages = PageCount();
-    const qreal offset = slide.state() == QAbstractAnimation::Running
-                             ? slide.currentValue().toReal() * slide_from * Canvas::Width(this) * 0.25
-                             : 0.0;
+    const qreal offset = SlideOffset();
     const QColor focus_color = FocusColor();
     const qreal margin = std::max(32.0, Canvas::Width(this) * 0.04);
     const qint64 now = effect_clock.elapsed();
