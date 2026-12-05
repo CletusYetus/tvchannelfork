@@ -437,11 +437,13 @@ void ControllersPage::ToggleConnection(int player) {
             StopFind();
         }
     } else {
-        // Connect brings back the player's own controller when it is plugged in; otherwise the
-        // player becomes the keyboard, so Connect always gives the game something to read.
+        // Connect brings back the player's own controller, with its bindings, also while it is
+        // unplugged (it works again when plugged back in). A player without one, or whose
+        // controller another player holds now, becomes the keyboard.
         const std::string device = DeviceOf(player);
+        bool own = !device.empty();
         bool plugged_in = false;
-        if (!device.empty()) {
+        if (own) {
             const Common::ParamPackage wanted(device);
             for (const auto& pad : pads->Snapshot()) {
                 if (pad.guid == wanted.Get("guid", "") && pad.port == wanted.Get("port", 0)) {
@@ -451,15 +453,17 @@ void ControllersPage::ToggleConnection(int player) {
             }
         }
         // Another connected player may hold that controller now: it stays theirs.
-        for (int other = 0; plugged_in && other < Players::MaxPlayers; ++other) {
+        for (int other = 0; own && other < Players::MaxPlayers; ++other) {
             if (other != player && players[static_cast<std::size_t>(other)].connected &&
                 DeviceOf(other) == device) {
-                plugged_in = false;
+                own = false;
             }
         }
-        if (plugged_in) {
+        if (own) {
             players[static_cast<std::size_t>(player)].connected = true;
-            StartRumble(device, JoinRumbleMs);
+            if (plugged_in) {
+                StartRumble(device, JoinRumbleMs);
+            }
         } else {
             MapKeyboard(player);
         }

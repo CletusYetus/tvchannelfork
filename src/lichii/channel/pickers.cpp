@@ -129,10 +129,22 @@ void TextEntry::Insert(const QString& characters) {
 }
 
 void TextEntry::inputMethodEvent(QInputMethodEvent* event) {
-    if (!event->commitString().isEmpty()) {
-        Insert(event->commitString());
-        update();
+    // The commit may replace text before the caret (the end) as well as add to it.
+    QString result = text;
+    if (event->replacementLength() > 0 || event->replacementStart() != 0) {
+        const qsizetype start =
+            std::clamp<qsizetype>(text.size() + event->replacementStart(), 0, text.size());
+        const qsizetype length =
+            std::clamp<qsizetype>(event->replacementLength(), 0, text.size() - start);
+        result.replace(start, length, event->commitString());
+    } else {
+        result += event->commitString();
     }
+    if (result.toUtf8().size() <= max_bytes) {
+        text = result;
+    }
+    preedit = event->preeditString();
+    update();
     event->accept();
 }
 
@@ -295,11 +307,18 @@ void TextEntry::paintEvent(QPaintEvent*) {
     Theme::PaintGlass(p, field, 18, Theme::Glass(), Theme::GlassEdge(), 1.5);
     p.setPen(Theme::Ink());
     p.setFont(Theme::Font(34, 650));
-    const QString shown = p.fontMetrics().elidedText(text, Qt::ElideLeft,
+    const QString shown = p.fontMetrics().elidedText(text + preedit, Qt::ElideLeft,
                                                      static_cast<int>(field.width() - 60));
     const QRectF text_rect = field.adjusted(28, 0, -28, 0);
     p.drawText(text_rect, Qt::AlignVCenter | Qt::AlignLeft, shown);
-    const qreal caret_x = text_rect.left() + p.fontMetrics().horizontalAdvance(shown) + 3;
+    const qreal shown_end = text_rect.left() + p.fontMetrics().horizontalAdvance(shown);
+    if (!preedit.isEmpty()) {
+        // Text an input method is still composing is underlined.
+        const qreal start =
+            std::max(text_rect.left(), shown_end - p.fontMetrics().horizontalAdvance(preedit));
+        p.fillRect(QRectF(start, field.center().y() + 20, shown_end - start, 2), Theme::Ink());
+    }
+    const qreal caret_x = shown_end + 3;
     p.fillRect(QRectF(caret_x, field.center().y() - 22, 3, 44), Theme::Focus());
 
     for (int r = 0; r < RowCount(); ++r) {

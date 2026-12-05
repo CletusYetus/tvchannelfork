@@ -444,9 +444,12 @@ void PointerLayer::Poll() {
         const bool dpad_used = (buttons & (DUp | DDown | DLeft | DRight)) != 0;
         const bool stick_used = (i == 0 || in.direct) &&
                                 (std::abs(in.left_x) > MenuStick || std::abs(in.left_y) > MenuStick);
-        if (dpad_used || stick_used) {
+        const bool nav_input = dpad_used || stick_used;
+        if (nav_input) {
             player.last_nav_input = now;
             player.gyro_off = true;
+            // What the pointer still glides by doesn't bring it back while the focus moves.
+            player.velocity = {};
             if (player.visible) {
                 LeaveHover(i);
                 player.visible = false;
@@ -502,7 +505,7 @@ void PointerLayer::Poll() {
             player.recentre_since = -1;
         }
 
-        if (moved > 0.4f) {
+        if (moved > 0.4f && !nav_input) {
             player.visible = true;
             player.last_motion = now;
             Hover(i);

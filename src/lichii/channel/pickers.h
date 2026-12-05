@@ -48,6 +48,7 @@ private:
 
     QString title;
     QString text;
+    QString preedit; // What an input method is composing, shown but not yet part of `text`.
     int max_bytes;
     bool shift = false;
     int row = 1;
