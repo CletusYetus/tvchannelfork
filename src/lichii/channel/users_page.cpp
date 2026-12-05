@@ -149,13 +149,18 @@ bool SetName(Service::Account::ProfileManager& manager, const Common::UUID& uuid
     if (fitted.isEmpty()) {
         return false;
     }
+    const Service::Account::ProfileBase before = profile;
     const QByteArray bytes = fitted.toUtf8();
     std::fill(profile.username.begin(), profile.username.end(), u8{0});
     std::copy(bytes.begin(), bytes.end(), profile.username.begin());
     if (!manager.SetProfileBase(uuid, profile)) {
         return false;
     }
-    manager.WriteUserSaveFile();
+    if (!manager.WriteUserSaveFile()) {
+        // Not saved: the name stays as it was, rather than changing back at the next start.
+        manager.SetProfileBase(uuid, before);
+        return false;
+    }
     return true;
 }
 

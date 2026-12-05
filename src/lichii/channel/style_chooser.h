@@ -47,6 +47,8 @@ private:
     QRect CardRect(int index) const;
     int CardAt(QPoint position) const;
     void Choose(int index);
+    // The cards are painted: the selected one is this widget's accessible name.
+    void AnnounceSelection();
 
     ControllerNavigation* navigation;
     int selected = 0;

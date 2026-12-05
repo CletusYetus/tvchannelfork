@@ -174,6 +174,7 @@ StyleChooser::StyleChooser(Settings::LauncherStyle current, Core::HID::HIDCore& 
     setMouseTracking(true);
     const auto it = std::find(Order.begin(), Order.end(), current);
     selected = it == Order.end() ? 0 : static_cast<int>(it - Order.begin());
+    AnnounceSelection();
     // Queued: the controller reports presses while holding its own lock, and acting on one
     // (reconnecting players, opening settings, starting a game) takes that lock again.
     connect(navigation, &ControllerNavigation::TriggerKeyboardEvent, this, [this](Qt::Key key) {
@@ -245,6 +246,16 @@ int StyleChooser::CardAt(QPoint position) const {
     return -1;
 }
 
+void StyleChooser::AnnounceSelection() {
+    const auto style = Order[static_cast<std::size_t>(selected)];
+    setAccessibleName(tr("Home screen: %1, %2 of %3")
+                          .arg(StyleName(style))
+                          .arg(selected + 1)
+                          .arg(static_cast<int>(Order.size())));
+    setAccessibleDescription(StyleDetail(style) + QLatin1Char(' ') +
+                             tr("Enter chooses it; the arrows move to the others."));
+}
+
 void StyleChooser::Choose(int index) {
     if (done || index < 0 || index >= static_cast<int>(Order.size())) {
         return;
@@ -263,12 +274,14 @@ void StyleChooser::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Up:
     case Qt::Key_Backtab:
         selected = (selected + count - 1) % count;
+        AnnounceSelection();
         update();
         break;
     case Qt::Key_Right:
     case Qt::Key_Down:
     case Qt::Key_Tab:
         selected = (selected + 1) % count;
+        AnnounceSelection();
         update();
         break;
     case Qt::Key_Return:
@@ -289,6 +302,7 @@ void StyleChooser::mouseMoveEvent(QMouseEvent* event) {
         hovered = card;
         if (card >= 0) {
             selected = card;
+            AnnounceSelection();
         }
         setCursor(card >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
         update();

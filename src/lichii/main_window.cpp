@@ -5835,6 +5835,10 @@ void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
         OnGameListLoadFile(path, program_id);
         return;
     }
+    // Checked before the suspended game closes, which it then doesn't.
+    if (BootHeldBack(path)) {
+        return;
+    }
     // Only one game runs at a time.
     QString next_title = QFileInfo(path).completeBaseName();
     if (Spotlight::ConfirmDialog(this, tr("Switch games"),
@@ -5849,6 +5853,34 @@ void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
         ShutdownGame(tr("%1 starts when this finishes").arg(next_title));
         OnGameListLoadFile(path, program_id);
     }
+}
+
+bool MainWindow::BootHeldBack(const QString& path) {
+    if (mod_store_open) {
+        return true;
+    }
+#ifdef LICHII_NX_TOOLS
+    if (nx_metadata_write_in_progress) {
+        QMessageBox::information(this, tr("NX Archive"),
+                                 tr("Wait for the NX metadata edit to finish before starting a game."));
+        return true;
+    }
+#endif
+    if (nup_running && path.toStdString() == nup_source_path) {
+        QMessageBox::information(this, tr("Conversion in Progress"),
+                                 tr("This game cannot be started while its dump is being "
+                                    "converted."));
+        return true;
+    }
+    if (shader_warm_dialog && shader_warm_dialog->IsRunning()) {
+        QMessageBox::information(this, tr("Shader Precache in Progress"),
+                                 tr("Games cannot be started while the shader precache is being "
+                                    "built. Wait for it to finish or cancel it."));
+        shader_warm_dialog->raise();
+        shader_warm_dialog->activateWindow();
+        return true;
+    }
+    return false;
 }
 
 void MainWindow::ShowGuideButtonTip() {

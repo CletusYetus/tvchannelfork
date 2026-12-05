@@ -490,6 +490,8 @@ private:
     // Saves the config with the player's own Mute while a suspended game is muted by Lichii.
     void SaveConfigKeepingMute();
     void LaunchFromChannel(const QString& path, u64 program_id);
+    // Says why the game at path can't start now, as BootGame would, if something holds it back.
+    bool BootHeldBack(const QString& path);
     void OpenChannelDiscord();
     void ResumeWhenButtonsReleased();
     void ShowGuideButtonTip();

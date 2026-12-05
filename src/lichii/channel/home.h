@@ -299,6 +299,9 @@ private:
     QElapsedTimer overlay_closed; // Since the Controllers or Multiplayer page last closed.
     QTimer pad_watch;
     std::vector<std::string> pad_keys;
+    // Player 1's bindings as Lichii itself last set them: a controller it chose is replaced
+    // when unplugged, while nobody changed them.
+    std::vector<std::string> auto_bindings;
     bool player_one_checked = false;
     qint64 last_focus_key = -1;
     Spotlight::WindowDragBar* drag_bar = nullptr;

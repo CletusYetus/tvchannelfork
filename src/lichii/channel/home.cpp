@@ -2183,9 +2183,18 @@ void Home::CheckPlayerOne(bool startup) {
     const bool pad_missing =
         on_pad && std::none_of(pads.begin(), pads.end(),
                                [&](const auto& pad) { return uses(one, pad); });
-    // Player 1 without a controller: none at all, the keyboard, or (when Lichii starts) a
-    // controller that isn't plugged in.
-    const bool empty = !one.connected || engine.empty() || (first && pad_missing);
+    const auto bindings = [](const Settings::PlayerInput& player) {
+        std::vector<std::string> all(player.buttons.begin(), player.buttons.end());
+        all.insert(all.end(), player.analogs.begin(), player.analogs.end());
+        return all;
+    };
+    // A controller Lichii chose itself, with its bindings as Lichii set them: replacing it
+    // loses nothing the player made.
+    const bool own_choice = !auto_bindings.empty() && bindings(one) == auto_bindings;
+    // Player 1 without a controller: none at all, the keyboard, or a controller that isn't
+    // plugged in, when Lichii starts or when Lichii chose it.
+    const bool empty =
+        !one.connected || engine.empty() || (pad_missing && (first || own_choice));
     bool assigned = false;
     if (empty || engine == "keyboard") {
         if (free_pad != nullptr) {
@@ -2196,6 +2205,7 @@ void Home::CheckPlayerOne(bool startup) {
         }
     }
     if (assigned) {
+        auto_bindings = bindings(players[0]);
         if (auto* controller = hid_core.GetEmulatedControllerByIndex(0)) {
             controller->ReloadFromSettings();
         }

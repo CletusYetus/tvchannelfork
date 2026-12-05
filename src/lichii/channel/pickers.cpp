@@ -11,7 +11,9 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QGuiApplication>
 #include <QImageReader>
+#include <QInputMethod>
 #include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QLocale>
@@ -174,6 +176,10 @@ void TextEntry::Press(int r, int c) {
         ChopCharacter(text);
         break;
     case Done:
+        if (!preedit.isEmpty()) {
+            // What an input method is still composing becomes part of the text first.
+            QGuiApplication::inputMethod()->commit();
+        }
         if (!text.trimmed().isEmpty()) {
             emit Accepted(text.trimmed());
         }
