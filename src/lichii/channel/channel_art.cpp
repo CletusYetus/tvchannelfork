@@ -390,6 +390,7 @@ Player::Entry& Player::Find(const QString& key, const QString& path, int max_sid
         return **it;
     }
     auto entry = std::make_shared<Entry>();
+    qsizetype decoder_bytes = 0; // A moving picture's decoder keeps a canvas at its full size.
     if (!path.isEmpty()) {
         const QSize fit(max_side, max_side);
         if (IsAnimated(path)) {
@@ -408,6 +409,9 @@ Player::Entry& Player::Find(const QString& key, const QString& path, int max_sid
                     sweep.start();
                 }
                 entry->last_used = clock.elapsed();
+                if (size.isValid()) {
+                    decoder_bytes = qsizetype{size.width()} * size.height() * 4;
+                }
                 entry->movie = std::move(movie);
                 entry->missing = false;
             }
@@ -418,7 +422,7 @@ Player::Entry& Player::Find(const QString& key, const QString& path, int max_sid
         }
     }
     entry->last_used = clock.elapsed();
-    entry->bytes = entry->still.sizeInBytes();
+    entry->bytes = entry->still.sizeInBytes() + decoder_bytes;
     entry_bytes += entry->bytes;
     while (entry_bytes > EntryBudget && !entries.isEmpty()) {
         auto oldest = entries.begin();

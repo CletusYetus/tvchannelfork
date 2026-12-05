@@ -94,7 +94,7 @@ private:
     struct Entry {
         std::unique_ptr<QMovie> movie;
         QImage still;
-        qsizetype bytes = 0; // What its first frame keeps decoded.
+        qsizetype bytes = 0; // What it keeps decoded: its first frame and any decoder canvas.
         bool missing = true;
         mutable qint64 last_used = 0; // When a frame was last asked for, on `clock`.
         mutable bool idle = false;    // Paused because nothing showed it lately.
