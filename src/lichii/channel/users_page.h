@@ -57,6 +57,10 @@ signals:
 protected:
     bool event(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    // Tab is a key like the others here: it never moves the focus to what is behind.
+    bool focusNextPrevChild(bool) override {
+        return false;
+    }
     void leaveEvent(QEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;

@@ -39,6 +39,10 @@ signals:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    // Tab is a key like the others here: it never moves the focus to what is behind.
+    bool focusNextPrevChild(bool) override {
+        return false;
+    }
     void mouseMoveEvent(QMouseEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
     void paintEvent(QPaintEvent* event) override;

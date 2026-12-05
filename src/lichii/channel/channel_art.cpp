@@ -386,31 +386,58 @@ Player::Entry& Player::Find(const QString& key, const QString& path, int max_sid
     if (it != entries.end()) {
         return **it;
     }
+    const qint64 now = clock.elapsed();
+    // Room for `extra` more bytes, made by dropping the least recently shown of what doesn't
+    // show now: pictures on screen together never evict each other. True if it fits.
+    const auto make_room = [this, now](qsizetype extra) {
+        while (entry_bytes + extra > EntryBudget) {
+            auto oldest = entries.end();
+            for (auto other = entries.begin(); other != entries.end(); ++other) {
+                if (now - (*other)->last_used > UnseenMs &&
+                    (oldest == entries.end() || (*other)->last_used < (*oldest)->last_used)) {
+                    oldest = other;
+                }
+            }
+            if (oldest == entries.end()) {
+                return false;
+            }
+            entry_bytes -= (*oldest)->bytes;
+            entries.erase(oldest);
+        }
+        return true;
+    };
     auto entry = std::make_shared<Entry>();
-    qsizetype decoder_bytes = 0; // A moving picture's decoder keeps a canvas at its full size.
+    qsizetype decoder_bytes = 0;
     if (!path.isEmpty()) {
         const QSize fit(max_side, max_side);
         if (IsAnimated(path)) {
-            auto movie = std::make_unique<QMovie>(path);
-            movie->setCacheMode(QMovie::CacheNone);
-            const QSize size = QImageReader(path).size();
-            if (size.isValid() && (size.width() > max_side || size.height() > max_side)) {
-                movie->setScaledSize(size.scaled(fit, Qt::KeepAspectRatio));
+            QImageReader reader(path);
+            reader.setDecideFormatFromContent(true);
+            const QSize size = reader.size();
+            // A decoder keeps a canvas at full size, and the WebP one keeps the whole file too.
+            qsizetype cost = size.isValid() ? qsizetype{size.width()} * size.height() * 4 : 0;
+            if (reader.format() == "webp") {
+                cost += static_cast<qsizetype>(QFileInfo(path).size());
             }
-            if (movie->isValid()) {
-                connect(movie.get(), &QMovie::frameChanged, this, &Player::FrameReady);
-                movie->jumpToFrame(0);
-                entry->still = movie->currentImage();
-                if (active) {
-                    movie->start();
-                    sweep.start();
+            // Opened only with room beside what shows; otherwise its first frame stays still.
+            if (make_room(cost)) {
+                auto movie = std::make_unique<QMovie>(path);
+                movie->setCacheMode(QMovie::CacheNone);
+                if (size.isValid() && (size.width() > max_side || size.height() > max_side)) {
+                    movie->setScaledSize(size.scaled(fit, Qt::KeepAspectRatio));
                 }
-                entry->last_used = clock.elapsed();
-                if (size.isValid()) {
-                    decoder_bytes = qsizetype{size.width()} * size.height() * 4;
+                if (movie->isValid()) {
+                    connect(movie.get(), &QMovie::frameChanged, this, &Player::FrameReady);
+                    movie->jumpToFrame(0);
+                    entry->still = movie->currentImage();
+                    if (active) {
+                        movie->start();
+                        sweep.start();
+                    }
+                    decoder_bytes = cost;
+                    entry->movie = std::move(movie);
+                    entry->missing = false;
                 }
-                entry->movie = std::move(movie);
-                entry->missing = false;
             }
         }
         if (entry->movie == nullptr) {
@@ -418,31 +445,10 @@ Player::Entry& Player::Find(const QString& key, const QString& path, int max_sid
             entry->missing = entry->still.isNull();
         }
     }
-    const qint64 now = clock.elapsed();
     entry->last_used = now;
     entry->bytes = entry->still.sizeInBytes() + decoder_bytes;
+    make_room(entry->bytes); // A first frame is kept even past the budget while it shows.
     entry_bytes += entry->bytes;
-    while (entry_bytes > EntryBudget) {
-        // What shows now stays: pictures on screen together never evict each other.
-        auto oldest = entries.end();
-        for (auto other = entries.begin(); other != entries.end(); ++other) {
-            if (now - (*other)->last_used > UnseenMs &&
-                (oldest == entries.end() || (*other)->last_used < (*oldest)->last_used)) {
-                oldest = other;
-            }
-        }
-        if (oldest == entries.end()) {
-            break;
-        }
-        entry_bytes -= (*oldest)->bytes;
-        entries.erase(oldest);
-    }
-    if (entry_bytes > EntryBudget && entry->movie != nullptr) {
-        // No room beside what shows: its first frame stays, without a decoder.
-        entry->movie.reset();
-        entry->bytes -= decoder_bytes;
-        entry_bytes -= decoder_bytes;
-    }
     return **entries.insert(key, std::move(entry));
 }
 
