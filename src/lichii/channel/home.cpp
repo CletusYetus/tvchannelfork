@@ -2134,10 +2134,10 @@ void Home::CheckPlayerOne(bool startup) {
     }
     const bool changed = keys != pad_keys;
     pad_keys = std::move(keys);
-    if (startup) {
-        if (player_one_checked) {
-            return;
-        }
+    // The first show checks once; after that (shows included) only a changed device list does,
+    // so a controller plugged in while Home was hidden is still noticed.
+    const bool first = startup && !player_one_checked;
+    if (first) {
         player_one_checked = true;
     } else if (!changed || !player_one_checked) {
         return;
@@ -2168,7 +2168,7 @@ void Home::CheckPlayerOne(bool startup) {
                                [&](const auto& pad) { return uses(one, pad); });
     // Player 1 without a controller: none at all, the keyboard, or (when Lichii starts) a
     // controller that isn't plugged in.
-    const bool empty = !one.connected || engine.empty() || (startup && pad_missing);
+    const bool empty = !one.connected || engine.empty() || (first && pad_missing);
     bool assigned = false;
     if (empty || engine == "keyboard") {
         if (free_pad != nullptr) {
