@@ -5647,6 +5647,10 @@ void MainWindow::SetChannelGameState(int state) {
         // suspended: the game holds them.
         channel_home->SetControllersEditable(s == State::Stopped);
     }
+    // A suspended game keeps the window it was in, and that window's fullscreen, until it resumes
+    // or closes: moving its hidden window into or out of the main window would leave the
+    // fullscreen on the other one.
+    ui->action_Single_Window_Mode->setEnabled(s != State::Suspended);
     // Lichii takes the logo button only in Channel, and only while a game is open.
     const bool take_guide =
         active_launcher_style == Settings::LauncherStyle::Channel && s != State::Stopped;
