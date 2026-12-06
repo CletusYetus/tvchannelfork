@@ -4746,7 +4746,9 @@ void MainWindow::OnPauseContinueGame() {
         } else if (pause_overlay) {
             // The pause menu holds the game: close it as its Resume does.
             ResumeFromPause();
-        } else {
+        } else if (!resume_timer.isActive()) {
+            // A resume waiting for the press that chose it to end starts the game itself: Continue
+            // doesn't skip that wait.
             OnStartGame();
         }
     }
@@ -5956,10 +5958,8 @@ void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
         return;
     }
     if (ConfirmSwitch(static_cast<State>(channel_game_state)).stop_current) {
-        if (game_suspended) {
-            Settings::values.audio_muted = audio_muted_before_suspend;
-        }
-        game_suspended = false;
+        // A suspended game runs on to its exit muted, as when it closes from its banner.
+        // OnEmulationStopped() gives the player's own Mute back.
         ShutdownGame(tr("%1 starts when this finishes").arg(next_title));
         OnGameListLoadFile(path, program_id);
     }
