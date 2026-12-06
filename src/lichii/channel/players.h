@@ -64,6 +64,26 @@ constexpr int FirstFreeSlot(const std::array<Player, N>& players) {
     return -1;
 }
 
+// The player that a controller several records may map acts for: the first connected record that
+// maps it owns it, in the order player 1, the handheld (player 1 too, so 0), then players 2 to 8.
+// -1 when no connected record maps it. `maps` says whether a record maps the controller.
+template <typename Player, std::size_t N, typename Maps>
+constexpr int OwnerOf(const std::array<Player, N>& players, const Maps& maps) {
+    const auto owns = [&](std::size_t index) {
+        return index < N && players[index].connected && maps(players[index]);
+    };
+    if (owns(0) || owns(HandheldIndex)) {
+        return 0;
+    }
+    const int limit = std::min<int>(MaxPlayers, static_cast<int>(N));
+    for (int i = 1; i < limit; ++i) {
+        if (owns(static_cast<std::size_t>(i))) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 // A binding (a serialized parameter list such as "engine:sdl,port:0,button:1") as a value, so
 // two that mean the same compare equal: empty however it is written ("" or "[empty]"), and its
 // parameters in one order whatever order they were saved in. Escaped separators stay escaped.

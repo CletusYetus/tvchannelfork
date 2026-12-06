@@ -25,6 +25,8 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
       anchor(anchor_), title(game_title), navigation(new ControllerNavigation(hid_core, this)),
       pointers(new PointerLayer(hid_core, input, this)) {
     setObjectName(QStringLiteral("channelPauseOverlay"));
+    // Its pointer layer reads controllers too: one route each (see PointerLayer).
+    navigation->SetConnectedOnly(true);
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_DeleteOnClose);
     setFocusPolicy(Qt::StrongFocus);

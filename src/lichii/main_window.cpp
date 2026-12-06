@@ -1994,7 +1994,7 @@ void MainWindow::InitializeHotkeys() {
                 Qt::QueuedConnection);
     };
     connect_shortcut(QStringLiteral("Exit Fullscreen"), [&] {
-        if (emulation_running && !game_suspended && ui->action_Fullscreen->isChecked()) {
+        if (emulation_running && !HomeOwnsFullscreen() && ui->action_Fullscreen->isChecked()) {
             ui->action_Fullscreen->setChecked(false);
             ToggleFullscreen();
         } else if (HomeOwnsFullscreen() && HomeLooksFullscreen()) {
@@ -3320,6 +3320,15 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     }
     fullscreen_hint_shown = false;
     update_input_timer.setInterval(default_input_update_timeout);
+    // The home's own fullscreen (F11 with no game) ends as the game takes the main window: the
+    // game starts as its fullscreen setting says, and the home is fullscreen again after it.
+    if (home_fullscreen && ui->action_Single_Window_Mode->isChecked()) {
+        home_fullscreen_after_game = isFullScreen();
+        if (home_fullscreen_after_game) {
+            SetHomeFullscreen(false);
+        }
+        home_fullscreen = false;
+    }
     if (ui->action_Fullscreen->isChecked()) {
         ShowFullscreen();
     } else if (!UISettings::values.preserve_window_size &&
@@ -3612,6 +3621,11 @@ void MainWindow::OnEmulationStopped() {
     loading_screen->hide();
     loading_screen->Clear();
     SetHomeInlineEmulation(false);
+    // The home's fullscreen from before the game (see BootGame) comes back.
+    if (std::exchange(home_fullscreen_after_game, false) && !close_pending &&
+        HomeOwnsFullscreen()) {
+        SetHomeFullscreen(true);
+    }
     tas_action->setText({});
     input_subsystem->GetTas()->Stop();
     OnTasStateChanged();
@@ -4989,28 +5003,38 @@ void MainWindow::SetHomeFullscreen(bool fullscreen) {
             }
         }
     }
+    home_fullscreen = fullscreen;
     // The window only: the in-game fullscreen action and its saved preference stay as they are.
 }
 
 bool MainWindow::HomeOwnsFullscreen() const {
-    // A suspended game stays hidden behind the Channel home: F11 and Esc are the home's then too.
-    return game_suspended ||
-           (!emulation_running && UISettings::values.alternate_home_screens.GetValue());
+    // A game suspended in a window of its own keeps that window's fullscreen, and the main window
+    // with the Channel home is the home's. Sharing the main window, the game and the home have one
+    // window state: F11 and Esc there stay the game's (see ToggleFullscreen()).
+    if (game_suspended) {
+        return !ui->action_Single_Window_Mode->isChecked();
+    }
+    // A home made fullscreen before the other home screens were turned off can still leave it.
+    return !emulation_running &&
+           (UISettings::values.alternate_home_screens.GetValue() || home_fullscreen);
 }
 
 void MainWindow::ToggleFullscreen() {
-    if (!emulation_running || game_suspended) {
+    if (HomeOwnsFullscreen()) {
         // With the other home screens on, F11 switches the main window itself in and out of
-        // fullscreen on the home screens. Off, it does nothing there, as before.
-        if (HomeOwnsFullscreen()) {
-            // The checkable action flipped when it was triggered. It is the games' fullscreen
-            // setting, which this doesn't change: flip it back. setChecked doesn't trigger it
-            // again, and what mirrors the action follows.
-            ui->action_Fullscreen->setChecked(!ui->action_Fullscreen->isChecked());
-            SetHomeFullscreen(!HomeLooksFullscreen());
-        }
+        // fullscreen on the home screens. The checkable action flipped when it was triggered. It
+        // is the games' fullscreen setting, which this doesn't change: flip it back. setChecked
+        // doesn't trigger it again, and what mirrors the action follows.
+        ui->action_Fullscreen->setChecked(!ui->action_Fullscreen->isChecked());
+        SetHomeFullscreen(!HomeLooksFullscreen());
         return;
     }
+    // Off, it does nothing with no game, as before.
+    if (!emulation_running) {
+        return;
+    }
+    // A game suspended in the main window changes its own fullscreen, which the Channel home shows
+    // in until the game resumes. Only the main window changes: the hidden game stays hidden.
     if (ui->action_Fullscreen->isChecked()) {
         ShowFullscreen();
     } else {
@@ -5087,7 +5111,8 @@ void MainWindow::ShowFullscreen() {
         UISettings::values.renderwindow_geometry = render_window->saveGeometry();
         show_fullscreen(render_window);
     }
-    if (fullscreen_hint && !fullscreen_hint_shown) {
+    // The hint names the game's keys: not over the home of a suspended game.
+    if (fullscreen_hint && !fullscreen_hint_shown && !game_suspended) {
         fullscreen_hint_shown = true;
         fullscreen_hint->ShowControls(
             ui->action_Single_Window_Mode->isChecked() ? static_cast<QWidget*>(this)
@@ -5127,15 +5152,24 @@ void MainWindow::HideFullscreen() {
             ui->menubar->show();
         }
     } else {
+        // A suspended game's window leaves fullscreen hidden (it closes from the home, say).
+        const bool hidden = render_window->isHidden();
         if (UsingExclusiveFullscreen()) {
-            render_window->showNormal();
+            if (hidden) {
+                render_window->setWindowState(render_window->windowState() &
+                                              ~Qt::WindowFullScreen);
+            } else {
+                render_window->showNormal();
+            }
             render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
         } else {
             render_window->hide();
             render_window->setWindowFlag(Qt::FramelessWindowHint, false);
             render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
-            render_window->raise();
-            render_window->show();
+            if (!hidden) {
+                render_window->raise();
+                render_window->show();
+            }
         }
     }
     OnToggleStatusBar();

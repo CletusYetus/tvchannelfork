@@ -169,6 +169,8 @@ StyleChooser::StyleChooser(Settings::LauncherStyle current, Core::HID::HIDCore& 
                            QWidget* parent)
     : QWidget(parent), navigation(new ControllerNavigation(hid_core, this)) {
     setObjectName(QStringLiteral("channelStyleChooser"));
+    // The window's pointer layer reads controllers here too: one route each (see PointerLayer).
+    navigation->SetConnectedOnly(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);

@@ -474,6 +474,9 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     : QWidget(parent), games(games_), playtime(playtime_),
       navigation(new ControllerNavigation(hid_core_, this)), hid_core(hid_core_) {
     setObjectName(QStringLiteral("channelHome"));
+    // Every controller has one route here (see PointerLayer::Poll): records that aren't connected
+    // keep their mappings but feed nothing, so their controllers can act for another player.
+    navigation->SetConnectedOnly(true);
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);

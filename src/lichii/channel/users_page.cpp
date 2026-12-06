@@ -619,6 +619,8 @@ void UsersPage::mousePressEvent(QMouseEvent* event) {
         PressCard(card);
     } else if (const int index = ActionAt(pos); index >= 0) {
         action = index;
+        // Named before it runs: one that does nothing (read-only, say) leaves the focus here.
+        Announce();
         RunAction(index);
     }
     update();

@@ -684,6 +684,10 @@ private:
     bool home_library_available = false;
     // Set once the configured NAND's users are loaded at startup.
     bool profiles_ready = false;
+    // The main window made fullscreen on a home screen (F11 with no game), and whether to make it
+    // fullscreen again when the game that ended it stops.
+    bool home_fullscreen = false;
+    bool home_fullscreen_after_game = false;
     QByteArray home_geometry;
     Spotlight::RunningTitleBar* running_title_bar = nullptr;
     LoadingScreen* loading_screen = nullptr;

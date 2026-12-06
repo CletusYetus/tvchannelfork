@@ -68,6 +68,27 @@ TEST_CASE("Bindings compare by value", "[channel][players]") {
     REQUIRE(CanonicalBinding("engine:sdl,guid:abc,port:0,motion:0") != CanonicalBinding(""));
 }
 
+TEST_CASE("A controller acts for the first connected record that maps it", "[channel][players]") {
+    auto players = MakePlayers();
+    const auto maps = [](const std::string& profile) {
+        return [profile](const FakePlayer& player) { return player.profile == profile; };
+    };
+    REQUIRE(Channel::Players::OwnerOf(players, maps("joycon")) == 3);
+    // Disconnected records keep their mapping but own nothing.
+    REQUIRE(Channel::Players::OwnerOf(players, maps("xbox")) == -1);
+    REQUIRE(Channel::Players::OwnerOf(players, maps("handheld")) == -1);
+    // The handheld is player 1, ahead of players 2 to 8.
+    players[8].connected = true;
+    players[3].profile = "handheld";
+    REQUIRE(Channel::Players::OwnerOf(players, maps("handheld")) == 0);
+    // Mapped to two players, it acts for the first.
+    players[3].profile = "dualsense";
+    REQUIRE(Channel::Players::OwnerOf(players, maps("dualsense")) == 1);
+    // The "other" record is no player.
+    players[9].connected = true;
+    REQUIRE(Channel::Players::OwnerOf(players, maps("other")) == -1);
+}
+
 TEST_CASE("Disconnect and first free slot", "[channel][players]") {
     auto players = MakePlayers();
     REQUIRE(Channel::Players::FirstFreeSlot(players) == 2);

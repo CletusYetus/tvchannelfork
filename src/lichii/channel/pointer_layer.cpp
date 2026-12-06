@@ -16,6 +16,7 @@
 #include "hid_core/hid_core.h"
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/dialog_keys.h"
+#include "lichii/channel/players.h"
 #include "lichii/channel/pointer_layer.h"
 
 namespace Channel {
@@ -30,7 +31,7 @@ constexpr float MenuStick = 0.5f;
 constexpr qint64 HideAfterMs = 8000;
 constexpr qint64 RecentreHoldMs = 500;
 constexpr std::size_t TrailLength = 10;
-constexpr std::size_t HandheldIndex = 8;
+constexpr std::size_t HandheldIndex = Players::HandheldIndex;
 
 // Bits of Core::HID::NpadButton.
 constexpr u64 ButtonA = 1ULL << 0;
@@ -252,11 +253,34 @@ std::string EngineOf(const Settings::PlayerInput& player) {
     return Common::ParamPackage(player.buttons[Settings::NativeButton::A]).Get("engine", "");
 }
 
-bool MappedTo(const Settings::PlayerInput& player, const PadReader::Pad& pad) {
+bool MappedTo(const Settings::PlayerInput& player, const std::string& guid, int port) {
     const Common::ParamPackage param(player.buttons[Settings::NativeButton::A]);
     const std::string engine = param.Get("engine", "");
-    return (engine == "sdl" || engine == "joycon") && param.Get("guid", "") == pad.guid &&
-           param.Get("port", 0) == pad.port;
+    return (engine == "sdl" || engine == "joycon") && param.Get("guid", "") == guid &&
+           param.Get("port", 0) == port;
+}
+
+// Every controller reaches Channel by one route. The first connected record that maps it owns
+// it (Players::OwnerOf). The controller navigation reads player 1's and the handheld's records
+// while they are connected, the players' controllers are read here for their owners, and a
+// controller that no connected record maps is read directly. Records that aren't connected keep
+// their mappings but feed nothing. Returns the owning player, or -1.
+int OwnerOf(const std::array<Settings::PlayerInput, 10>& players, const std::string& guid,
+            int port) {
+    return Players::OwnerOf(players, [&](const Settings::PlayerInput& player) {
+        return MappedTo(player, guid, port);
+    });
+}
+
+// Whether a record's controller acts for `player`: one owned by an earlier player doesn't.
+bool OwnsItsController(const std::array<Settings::PlayerInput, 10>& players,
+                       const Settings::PlayerInput& record, int player) {
+    const Common::ParamPackage param(record.buttons[Settings::NativeButton::A]);
+    const std::string engine = param.Get("engine", "");
+    if (engine != "sdl" && engine != "joycon") {
+        return true;
+    }
+    return OwnerOf(players, param.Get("guid", ""), param.Get("port", 0)) == player;
 }
 
 } // namespace
@@ -287,14 +311,19 @@ void PointerLayer::Poll() {
     std::array<Input, MaxPlayers> inputs{};
     std::array<bool, MaxPlayers> keyboard_only{};
     for (int i = 0; i < MaxPlayers; ++i) {
-        auto* controller = hid_core.GetEmulatedControllerByIndex(static_cast<std::size_t>(i));
-        // The settings record of the controller that feeds this player.
+        // The settings record of the controller that feeds this player: player 1 plays on the
+        // handheld while its own record isn't connected. Connected as the record says, which a
+        // suspended game's own disconnect (an unsupported controller type) doesn't change.
         auto feed = static_cast<std::size_t>(i);
-        if (i == 0 && (!controller || !controller->IsConnected())) {
-            controller = hid_core.GetEmulatedControllerByIndex(HandheldIndex);
-            feed = static_cast<std::size_t>(HandheldIndex);
+        if (i == 0 && !settings_players[0].connected) {
+            feed = HandheldIndex;
         }
-        if (!controller || !controller->IsConnected()) {
+        const auto& record = settings_players[feed];
+        if (!record.connected || !OwnsItsController(settings_players, record, i)) {
+            continue;
+        }
+        auto* controller = hid_core.GetEmulatedControllerByIndex(feed);
+        if (!controller) {
             continue;
         }
         Input& in = inputs[static_cast<std::size_t>(i)];
@@ -321,28 +350,12 @@ void PointerLayer::Poll() {
         keyboard_only[static_cast<std::size_t>(i)] = engine.empty() || engine == "keyboard";
     }
 
-    // Then every game controller read directly. One mapped to a player lends that player its gyro
-    // when the mapping has none (motion on keys, say); any other takes the first free player.
+    // Then every game controller read directly. One a connected record maps (see OwnerOf) lends
+    // its owner its gyro when the mapping has none (motion on keys, say); any other takes the
+    // first free player.
     std::array<bool, MaxPlayers> taken{};
     for (const auto& pad : pads->Snapshot()) {
-        int slot = -1;
-        for (int i = 0; i < MaxPlayers; ++i) {
-            const auto& setting = settings_players[static_cast<std::size_t>(i)];
-            if (setting.connected && MappedTo(setting, pad)) {
-                slot = i;
-                break;
-            }
-        }
-        // A pad mapped to the handheld slot is player 1's: the controller navigation reads the
-        // handheld's buttons as player 1's, connected or not, so it is never read here as well.
-        // It lends player 1 its gyro only while the handheld is connected (and reads as player 1).
-        if (const auto& handheld = settings_players[HandheldIndex];
-            slot < 0 && MappedTo(handheld, pad)) {
-            if (!handheld.connected) {
-                continue;
-            }
-            slot = 0;
-        }
+        int slot = OwnerOf(settings_players, pad.guid, pad.port);
         if (slot >= 0) {
             Input& in = inputs[static_cast<std::size_t>(slot)];
             if (!in.gyro_seen && pad.has_gyro) {
