@@ -211,8 +211,8 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        // A held key's repeat presses nothing: one held press never closes the game through
-        // Close game and its confirmation.
+        // A held key's repeat presses nothing: one press, one action (held on Close game, it
+        // would flip between the menu and the confirmation).
         if (event->isAutoRepeat()) {
             return;
         }

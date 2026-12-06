@@ -1587,7 +1587,11 @@ void Home::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        Activate();
+        // One press, one action: a held key's repeat would open Settings again each time the
+        // repeat closed it, say.
+        if (!event->isAutoRepeat()) {
+            Activate();
+        }
         break;
     default:
         QWidget::keyPressEvent(event);
