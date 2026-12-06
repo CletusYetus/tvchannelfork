@@ -5735,8 +5735,13 @@ void MainWindow::OpenPauseOverlay() {
     if (!emulation_running || pause_overlay || QtCommon::system->IsShuttingDown()) {
         return;
     }
-    // The frame behind the overlay becomes the suspended tile's picture if the user goes Home.
-    if (render_window && render_window->isVisible()) {
+    // The frame behind the overlay becomes the suspended tile's picture if the user goes Home. It
+    // is read from the screen, so only while the game's window is the active one: a game in a
+    // window of its own may be behind the home or another program, whose pixels the picture
+    // would show. The renderer has no frame to give while the game is paused. Without one, the
+    // tile shows no picture.
+    paused_frame = {};
+    if (render_window && render_window->isVisible() && render_window->isActiveWindow()) {
         if (QScreen* screen = render_window->screen()) {
             const QPoint origin = render_window->mapToGlobal(QPoint(0, 0)) - screen->geometry().topLeft();
             paused_frame = screen->grabWindow(0, origin.x(), origin.y(), render_window->width(),

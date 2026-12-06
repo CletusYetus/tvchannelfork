@@ -158,6 +158,21 @@ bool HasBindings(const Player& player) {
            std::any_of(player.motions.begin(), player.motions.end(), bound);
 }
 
+// Whether a player record plays on the keyboard: A on a key, or A unbound and another button on a
+// key. `a` is A's index in `buttons`.
+template <typename Player>
+bool OnKeyboard(const Player& player, std::size_t a) {
+    const auto key = [](const std::string& binding) {
+        return HasParam(binding, "engine", "keyboard");
+    };
+    const std::string& a_binding = player.buttons[a];
+    if (key(a_binding)) {
+        return true;
+    }
+    return (a_binding.empty() || a_binding == "[empty]") &&
+           std::any_of(player.buttons.begin(), player.buttons.end(), key);
+}
+
 // Whether a binding of `player` reads a game controller that a binding of `other` reads too.
 template <typename Player>
 bool SharesController(const Player& player, const Player& other) {

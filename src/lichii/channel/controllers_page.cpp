@@ -72,7 +72,10 @@ QString DeviceName(const Settings::PlayerInput& player) {
     const Common::ParamPackage param(player.buttons[Settings::NativeButton::A]);
     const std::string engine = param.Get("engine", "");
     if (engine.empty()) {
-        // Nothing on A, but other buttons or the sticks may be on a controller.
+        // Nothing on A, but other buttons or the sticks may be on keys or a controller.
+        if (Players::OnKeyboard(player, Settings::NativeButton::A)) {
+            return ControllersPage::tr("Keyboard");
+        }
         return Players::ReadsController(player) ? ControllersPage::tr("Gamepad")
                                                 : ControllersPage::tr("No device");
     }
@@ -93,9 +96,9 @@ bool HasMotion(const Settings::PlayerInput& player) {
            !player.motions[Settings::NativeMotion::MotionRight].empty();
 }
 
+// A on a key, or A unbound with keys set for other buttons.
 bool IsKeyboard(const Settings::PlayerInput& player) {
-    const Common::ParamPackage param(player.buttons[Settings::NativeButton::A]);
-    return param.Get("engine", "") == "keyboard";
+    return Players::OnKeyboard(player, Settings::NativeButton::A);
 }
 
 // Outline drawings of each kind of controller, and of a keyboard: strokes only, no fill. Each

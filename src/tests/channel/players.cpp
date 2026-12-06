@@ -148,6 +148,18 @@ TEST_CASE("Records that read the same controller through any binding share it",
     REQUIRE_FALSE(
         Channel::Players::HasBindings(Record{{"", "[empty]", ""}, {"", "[empty]"}, {""}}));
 
+    using Channel::Players::OnKeyboard;
+    REQUIRE(OnKeyboard(keys, 0));
+    REQUIRE(OnKeyboard(mixed, 0)); // A on a key
+    REQUIRE_FALSE(OnKeyboard(pad_x, 0));
+    REQUIRE_FALSE(OnKeyboard(no_a, 0)); // nothing on a key
+    // A unbound, B on a custom key: still the keyboard, so its keys are kept.
+    REQUIRE(OnKeyboard(Record{{"[empty]", "engine:keyboard,code:90", ""}, {"", ""}, {""}}, 0));
+    // A on a pad, B on a key: the pad's.
+    REQUIRE_FALSE(OnKeyboard(
+        Record{{"engine:sdl,port:0,guid:x,button:1", "engine:keyboard,code:90", ""}, {"", ""}, {""}},
+        0));
+
     REQUIRE(Channel::Players::ReadsController(mixed));
     REQUIRE(Channel::Players::ReadsController(no_a));
     REQUIRE_FALSE(Channel::Players::ReadsController(keys));
