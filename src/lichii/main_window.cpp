@@ -5474,6 +5474,11 @@ void MainWindow::InitializeClassicStatusBar() {
         }
         if (menu_action != nullptr) {
             connect(menu_action, &QAction::changed, this, &MainWindow::RefreshClassicStatusBar);
+            // Off while its action is (the renderer while a game runs, or with Vulkan broken and
+            // nothing else to run), so neither a click nor its menu gets past that.
+            button->setEnabled(menu_action->isEnabled());
+            connect(menu_action, &QAction::changed, button,
+                    [button, menu_action] { button->setEnabled(menu_action->isEnabled()); });
         }
         return button;
     };
