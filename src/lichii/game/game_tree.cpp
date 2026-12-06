@@ -69,11 +69,13 @@ public:
         const bool favorite =
             name_column && is_game && UISettings::values.favorited_ids.contains(id);
         painter->setFont(name_column ? Font(14, 600) : Font(13));
+        // The Basic window's classic look keeps the style's own text colours.
         const QColor native_text = option.palette.color(
             option.state & QStyle::State_Selected ? QPalette::HighlightedText : QPalette::Text);
-        painter->setPen(UISettings::IsLichiiTheme()
-                            ? (name_column ? Color::Text() : Color::TextSecondary())
-                            : native_text);
+        const bool classic = UISettings::ClassicWindow();
+        painter->setPen(classic       ? native_text
+                        : name_column ? Color::Text()
+                                      : Color::TextSecondary());
         QRect primary = rect;
         if (lines.size() > 1) {
             primary.setBottom(rect.center().y() + 1);
@@ -106,7 +108,7 @@ public:
                               : online.isEmpty() ? rect.right()
                                                  : rect.right() - online.width() - 10;
             painter->setFont(Font(12));
-            painter->setPen(UISettings::IsLichiiTheme() ? Color::TextMuted() : native_text);
+            painter->setPen(classic ? native_text : Color::TextMuted());
             painter->drawText(rect, Qt::AlignLeft | Qt::AlignTop,
                               painter->fontMetrics().elidedText(lines.value(1).trimmed(),
                                                                 Qt::ElideRight,
@@ -181,7 +183,7 @@ protected:
 
     void paintSection(QPainter* painter, const QRect& rect, int section) const override {
         using namespace Spotlight;
-        if (!UISettings::IsLichiiTheme()) {
+        if (UISettings::ClassicWindow()) {
             QHeaderView::paintSection(painter, rect, section);
             return;
         }
@@ -297,7 +299,7 @@ GameTree::GameTree(QWidget* parent) : QTreeView(parent) {
 void GameTree::drawRow(QPainter* painter, const QStyleOptionViewItem& option,
                        const QModelIndex& index) const {
     using namespace Spotlight;
-    if (!UISettings::IsLichiiTheme()) {
+    if (UISettings::ClassicWindow()) {
         QTreeView::drawRow(painter, option, index);
         return;
     }

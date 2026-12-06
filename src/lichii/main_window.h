@@ -344,7 +344,7 @@ private:
     bool ConfirmChangeGame();
     bool ConfirmForceLockedExit();
     void RequestGameExit();
-    void changeEvent(QEvent* event) override;
+    void UpdateClassicTheme();
     void closeEvent(QCloseEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -822,8 +822,6 @@ private:
     QTimer mouse_hide_timer;
     QTimer update_input_timer;
 
-    QString startup_icon_theme;
-
     QActionGroup* game_size_actions;
 
     // Debugger panes
@@ -831,7 +829,7 @@ private:
 
     QAction* actions_recent_files[max_recent_files_item];
 
-    // stores default icon theme search paths for the platform
+    // The platform's icon theme search paths, for the Basic window's classic light theme.
     QStringList default_theme_paths;
 
     HotkeyRegistry hotkey_registry;

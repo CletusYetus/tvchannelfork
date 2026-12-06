@@ -141,9 +141,12 @@
 #include <QHBoxLayout>
 #include <QImage>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QPalette>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QProgressDialog>
 #include <QScreen>
@@ -151,7 +154,9 @@
 #include <QShortcut>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QSpinBox>
 #include <QStatusBar>
+#include <QTextEdit>
 #include <QToolTip>
 #include <QVBoxLayout>
 #include <QWidgetAction>
@@ -328,10 +333,12 @@ using Spotlight::BorderlessFullscreenProperty;
 
 static inline void ApplyWindowsTitleBarDarkMode(HWND hwnd, bool enabled) {
     BOOL val = enabled ? TRUE : FALSE;
-    // 35 = DWMWA_CAPTION_COLOR: the Lichii window colour, so the title bar matches the dialog
+    // 35 = DWMWA_CAPTION_COLOR: the Lichii window colour, so the title bar matches the dialog.
+    // The Basic window's classic look keeps the system's (DWMWA_COLOR_DEFAULT).
     const QColor window = Spotlight::Color::Window();
-    const COLORREF caption =
-        UISettings::IsLichiiTheme() ? RGB(window.red(), window.green(), window.blue()) : 0xFFFFFFFF;
+    const COLORREF caption = UISettings::ClassicWindow()
+                                 ? 0xFFFFFFFF
+                                 : RGB(window.red(), window.green(), window.blue());
     DwmSetWindowAttribute(hwnd, 35, &caption, sizeof(caption));
     // 20 = Win11/21H2+
     if (SUCCEEDED(DwmSetWindowAttribute(hwnd, 20, &val, sizeof(val))))
@@ -487,6 +494,36 @@ const int MainWindow::max_recent_files_item;
 
 namespace {
 
+// Copy, cut and paste go to a focused text widget, read-only ones included, before any hotkey bound
+// to the same keys (Direct Connect to Room on Ctrl+C, the performance overlay on Ctrl+V).
+class TextEditKeyFilter final : public QObject {
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() != QEvent::ShortcutOverride) {
+            return false;
+        }
+        const auto* key = static_cast<QKeyEvent*>(event);
+        if (!key->matches(QKeySequence::Copy) && !key->matches(QKeySequence::Cut) &&
+            !key->matches(QKeySequence::Paste)) {
+            return false;
+        }
+        const auto* label = qobject_cast<QLabel*>(watched);
+        const bool text = qobject_cast<QLineEdit*>(watched) ||
+                          qobject_cast<QTextEdit*>(watched) ||
+                          qobject_cast<QPlainTextEdit*>(watched) ||
+                          qobject_cast<QAbstractSpinBox*>(watched) ||
+                          (label && label->hasSelectedText());
+        if (!text) {
+            return false;
+        }
+        event->accept();
+        return true;
+    }
+};
+
 constexpr std::array<std::pair<u32, const char*>, 9> default_game_icon_sizes{
     std::make_pair(0, QT_TRANSLATE_NOOP("MainWindow", "None")),
     std::make_pair(UISettings::AutomaticGameIconSize, QT_TRANSLATE_NOOP("MainWindow", "Automatic")),
@@ -572,21 +609,6 @@ bool SetMovingIcon(u64 title_id, const QString& source) {
 
 } // namespace
 
-#ifndef _WIN32
-// TODO(crueter): carboxyl does this, is it needed in qml?
-inline static bool isDarkMode() {
-#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    const auto scheme = QGuiApplication::styleHints()->colorScheme();
-    return scheme == Qt::ColorScheme::Dark;
-#else
-    const QPalette defaultPalette;
-    const auto text = defaultPalette.color(QPalette::WindowText);
-    const auto window = defaultPalette.color(QPalette::Window);
-    return text.lightness() > window.lightness();
-#endif // QT_VERSION
-}
-#endif // _WIN32
-
 MainWindow::MainWindow(bool has_broken_vulkan)
     : ui{std::make_unique<Ui::MainWindow>()},
       input_subsystem{std::make_shared<InputCommon::InputSubsystem>()}, user_data_migrator{this} {
@@ -615,13 +637,12 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 
     setAcceptDrops(true);
     ui->setupUi(this);
+    qApp->installEventFilter(new TextEditKeyFilter(this));
     statusBar()->hide();
 
-    startup_icon_theme = QIcon::themeName();
     // fallback can only be set once, colorful theme icons are okay on both light/dark
     QIcon::setFallbackThemeName(QStringLiteral("colorful"));
     QIcon::setFallbackSearchPaths(QStringList(QStringLiteral(":/icons")));
-
     default_theme_paths = QIcon::themeSearchPaths();
 
     Spotlight::SetBackgroundTone(UISettings::values.background_tone.GetValue());
@@ -6731,12 +6752,6 @@ void MainWindow::OnToggleGraphicsAPI() {
         api = Settings::RendererBackend::OpenGL_SPIRV;
         break;
     case Settings::RendererBackend::OpenGL_SPIRV:
-        api = Settings::RendererBackend::Null;
-        break;
-#else
-    case Settings::RendererBackend::Vulkan:
-        api = Settings::RendererBackend::Null;
-        break;
 #endif
     case Settings::RendererBackend::Null:
         api = Settings::RendererBackend::Vulkan;
@@ -9166,20 +9181,6 @@ void MainWindow::RequestGameExit() {
     QtCommon::system->GetAppletManager().RequestExit();
 }
 
-static void AdjustLinkColor() {
-    QPalette new_pal(qApp->palette());
-
-    if (UISettings::IsLichiiTheme())
-        new_pal.setColor(QPalette::Link, Spotlight::Color::AccentLight());
-    else if (UISettings::IsDarkTheme())
-        new_pal.setColor(QPalette::Link, QColor(0, 190, 255, 255));
-    else
-        new_pal.setColor(QPalette::Link, QColor(0, 140, 200, 255));
-
-    if (qApp->palette().color(QPalette::Link) != new_pal.color(QPalette::Link))
-        qApp->setPalette(new_pal);
-}
-
 // Spotlight styles most widgets through its stylesheet; the palette covers what Qt draws
 // without one: item view text, disabled text, links and the native parts of dialogs.
 static QPalette LichiiPalette() {
@@ -9274,79 +9275,89 @@ void MainWindow::UpdateMenuIcons() {
         action->setIcon(MenuIcon(name));
     }
     ui->action_Open_Mods_Page->setIcon(
-        UISettings::IsLichiiTheme()
-            ? Spotlight::Icon(u"arrow-square-out", Spotlight::Color::MenuInk, 16)
-            : QIcon{});
+        UISettings::ClassicWindow()
+            ? QIcon{}
+            : Spotlight::Icon(u"arrow-square-out", Spotlight::Color::MenuInk, 16));
+}
+
+// The Basic window wears the classic theme nearest the saved Lichii one (the saved theme stays):
+// Qt's own style, palette and font under the colorful style sheets and their icons. Decided once
+// per session, so the Lichii palette and font are never on to undo.
+void MainWindow::UpdateClassicTheme() {
+    const bool light = UISettings::values.theme == Spotlight::LightTheme;
+    Spotlight::SetLight(false);
+    Spotlight::ApplyAppStyle(false);
+    QString current_theme = light ? QStringLiteral("colorful") : QStringLiteral("colorful_dark");
+    QIcon::setThemeName(current_theme);
+    bool link_color = true;
+#ifndef _WIN32
+    if (light) {
+        // The light one keeps the system's icon paths and follows its dark mode, as Qt's look does.
+        QIcon::setThemeSearchPaths(default_theme_paths);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+        const bool dark_system =
+            QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+#else
+        const QPalette system_palette;
+        const bool dark_system = system_palette.color(QPalette::WindowText).lightness() >
+                                 system_palette.color(QPalette::Window).lightness();
+#endif
+        if (dark_system) {
+            current_theme = QStringLiteral("default_dark");
+        }
+        link_color = false;
+    } else {
+        QIcon::setThemeSearchPaths(QStringList(QStringLiteral(":/icons")));
+    }
+#endif
+    if (link_color) {
+        QPalette palette(qApp->palette());
+        palette.setColor(QPalette::Link, light ? QColor(0, 140, 200) : QColor(0, 190, 255));
+        if (palette.color(QPalette::Link) != qApp->palette().color(QPalette::Link)) {
+            qApp->setPalette(palette);
+        }
+    }
+
+    QFile f(QStringLiteral(":%1/style.qss").arg(current_theme));
+    if (f.open(QFile::ReadOnly | QFile::Text)) {
+        QTextStream ts(&f);
+        qApp->setStyleSheet(ts.readAll());
+    } else {
+        LOG_ERROR(Frontend, "Unable to set style \"{}\", stylesheet file not found",
+                  current_theme.toStdString());
+        qApp->setStyleSheet({});
+        setStyleSheet({});
+    }
+
+    UpdateMenuIcons();
+
+#ifdef _WIN32
+    RemoveTitlebarFilter();
+    ApplyGlobalDarkTitlebar(UISettings::IsDarkTheme());
+#endif
 }
 
 void MainWindow::UpdateUITheme() {
-    const QString default_theme = QString::fromUtf8(UISettings::themes[size_t(UISettings::default_theme)].second);
-    QString current_theme = QString::fromStdString(UISettings::values.theme);
-
-    if (current_theme.isEmpty())
-        current_theme = default_theme;
     if (UISettings::ClassicWindow()) {
-        // The old window wears the classic theme nearest the Lichii one; the saved theme stays.
-        if (current_theme == QLatin1String(Spotlight::DarkTheme)) {
-            current_theme = QStringLiteral("colorful_dark");
-        } else if (current_theme == QLatin1String(Spotlight::LightTheme)) {
-            current_theme = QStringLiteral("colorful");
-        }
+        UpdateClassicTheme();
+        return;
     }
-
-    const bool light = current_theme == QLatin1String(Spotlight::LightTheme);
-    const bool spotlight = light || current_theme == QLatin1String(Spotlight::DarkTheme);
+    const bool light = UISettings::values.theme == Spotlight::LightTheme;
     Spotlight::SetLight(light);
-    if (spotlight) {
-        current_theme = QLatin1String(Spotlight::DarkTheme);
-    }
+    Spotlight::ApplyAppStyle(true);
+    qApp->setPalette(LichiiPalette());
+    qApp->setFont(Spotlight::Font(13));
 
-    static const QFont default_font = qApp->font();
-    static bool lichii_palette = false;
-    Spotlight::ApplyAppStyle(spotlight);
-    if (spotlight) {
-        qApp->setPalette(LichiiPalette());
-        qApp->setFont(Spotlight::Font(13));
-        lichii_palette = true;
-    } else if (lichii_palette) {
-        qApp->setPalette(QPalette());
-        qApp->setFont(default_font);
-        lichii_palette = false;
-    }
-
-#ifdef _WIN32
+    const QString current_theme = QLatin1String(Spotlight::DarkTheme);
     QIcon::setThemeName(current_theme);
-    AdjustLinkColor();
-#else
-    if (current_theme == QStringLiteral("default") || current_theme == QStringLiteral("colorful")) {
-        QIcon::setThemeName(current_theme == QStringLiteral("colorful") ? current_theme : startup_icon_theme);
-        QIcon::setThemeSearchPaths(QStringList(default_theme_paths));
-        if (isDarkMode()) {
-            current_theme = QStringLiteral("default_dark");
-        }
-    } else {
-        QIcon::setThemeName(current_theme);
-        QIcon::setThemeSearchPaths(QStringList(QStringLiteral(":/icons")));
-        AdjustLinkColor();
-    }
+#ifndef _WIN32
+    QIcon::setThemeSearchPaths(QStringList(QStringLiteral(":/icons")));
 #endif
 
-    if (current_theme != default_theme) {
-        QString theme_uri{QStringLiteral(":%1/style.qss").arg(current_theme)};
-        QFile f(theme_uri);
-        if (!f.open(QFile::ReadOnly | QFile::Text)) {
-            LOG_ERROR(Frontend, "Unable to open style \"{}\", fallback to the default theme",
-                      UISettings::values.theme);
-            current_theme = default_theme;
-        }
-    }
-
-    QString theme_uri{QStringLiteral(":%1/style.qss").arg(current_theme)};
-    QFile f(theme_uri);
+    QFile f(QStringLiteral(":%1/style.qss").arg(current_theme));
     if (f.open(QFile::ReadOnly | QFile::Text)) {
         QTextStream ts(&f);
-        const QString sheet = ts.readAll();
-        qApp->setStyleSheet(spotlight ? Spotlight::ResolveStyleSheet(sheet) : sheet);
+        qApp->setStyleSheet(Spotlight::ResolveStyleSheet(ts.readAll()));
     } else {
         LOG_ERROR(Frontend, "Unable to set style \"{}\", stylesheet file not found",
                   UISettings::values.theme);
@@ -9429,26 +9440,6 @@ void MainWindow::SetGamemodeEnabled(bool state) {
         else
             Common::FeralGamemode::Stop();
     }
-}
-
-void MainWindow::changeEvent(QEvent* event) {
-#ifdef __unix__
-    // PaletteChange event appears to only reach so far into the GUI, explicitly asking to
-    // UpdateUITheme is a decent work around
-    if (event->type() == QEvent::PaletteChange) {
-        const QPalette test_palette(qApp->palette());
-        const QString current_theme = QString::fromStdString(UISettings::values.theme);
-        // Keeping eye on QPalette::Window to avoid looping. QPalette::Text might be useful too
-        static QColor last_window_color;
-        const QColor window_color = test_palette.color(QPalette::Active, QPalette::Window);
-        if (last_window_color != window_color && (current_theme == QStringLiteral("default") ||
-                                                  current_theme == QStringLiteral("colorful"))) {
-            UpdateUITheme();
-        }
-        last_window_color = window_color;
-    }
-#endif // __unix__
-    QWidget::changeEvent(event);
 }
 
 Service::AM::FrontendAppletParameters MainWindow::ApplicationAppletParameters() {

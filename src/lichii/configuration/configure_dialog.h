@@ -146,15 +146,15 @@ private:
     };
 
     void BuildSettings();
-    void BuildGeneral(int general, int library, int controls);
-    void BuildLibrary(int library);
+    void SetupGraphics(int graphics);
+    void SetupControls(int controls);
+    void BuildGeneral(int general, int controls);
     void BuildGraphics(int graphics);
-    void BuildControls(int category, int shortcuts);
-    void BuildShortcuts(int shortcuts);
+    void BuildControls(int category);
+    void BuildShortcuts(int general);
     void BuildArtwork(int artwork);
     void BuildChannel(int category);
     void BuildSystem(int system_page);
-    void BuildProfiles(int profiles);
     void RebuildProfiles();
     void EnsureInput();
     void AddSettingRow(QVBoxLayout* group, QWidget* page, const Settings::BasicSetting& setting,
@@ -197,6 +197,7 @@ private:
         T* get() {
             if (!tab) {
                 tab = std::exchange(make, {})();
+                tab->hide();
             }
             return tab.get();
         }
@@ -266,6 +267,7 @@ private:
     QCheckBox* channel_music = nullptr;
     QCheckBox* channel_game_music = nullptr;
     QVector<UISettings::GameDir> game_dirs;
+    Spotlight::ToggleSwitch* scan_game_folders = nullptr;
     QVBoxLayout* folders_layout = nullptr;
     QLabel* folder_summary = nullptr;
     bool game_dirs_changed = false;
