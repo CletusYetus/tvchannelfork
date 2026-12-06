@@ -12,14 +12,15 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
-#include <QFile>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QObject>
+#include <QSaveFile>
 #include <QString>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include "common/fs/path_util.h"
 #include "lichii/channel/channel_art.h"
 #include "lichii/channel/music.h"
 #include "qt_common/config/uisettings.h"
@@ -173,21 +174,22 @@ std::vector<char> Compose() {
     return wav;
 }
 
+// In Lichii's own cache folder, not the temp folder other programs share.
 QString AmbientFile() {
-    return QDir::temp().filePath(QStringLiteral("lichii-channel-ambient-v%1.wav").arg(Version));
+    const QDir cache(QString::fromStdString(Common::FS::PathToUTF8String(
+        Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "channel")));
+    return cache.filePath(QStringLiteral("ambient-v%1.wav").arg(Version));
 }
 
 bool WriteAmbient(const QString& path) {
     const std::vector<char> wav = Compose();
-    QFile file(path + QStringLiteral(".part"));
-    if (!file.open(QIODevice::WriteOnly) ||
-        file.write(wav.data(), static_cast<qint64>(wav.size())) !=
-            static_cast<qint64>(wav.size())) {
-        return false;
-    }
-    file.close();
-    QFile::remove(path);
-    return QFile::rename(path + QStringLiteral(".part"), path);
+    // Written to a staging file of its own and put in place whole, so a part-written file is
+    // never played.
+    QSaveFile file(path);
+    return QDir().mkpath(QFileInfo(path).absolutePath()) && file.open(QIODevice::WriteOnly) &&
+           file.write(wav.data(), static_cast<qint64>(wav.size())) ==
+               static_cast<qint64>(wav.size()) &&
+           file.commit();
 }
 
 #ifdef _WIN32
