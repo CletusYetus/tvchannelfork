@@ -54,6 +54,20 @@ TEST_CASE("Swaps stay within the eight players", "[channel][players]") {
     REQUIRE(Channel::Players::Shift(players, 7, +1) == 7); // already last
 }
 
+TEST_CASE("Bindings compare by value", "[channel][players]") {
+    using Channel::Players::CanonicalBinding;
+    // An unmapped binding as MapPad leaves it and as Settings saves it.
+    REQUIRE(CanonicalBinding("") == CanonicalBinding("[empty]"));
+    REQUIRE(CanonicalBinding("[empty]").empty());
+    // The same parameters saved in another order.
+    REQUIRE(CanonicalBinding("engine:sdl,guid:abc,port:0,button:1") ==
+            CanonicalBinding("button:1,port:0,guid:abc,engine:sdl"));
+    // A changed value, or a binding against none, stays different.
+    REQUIRE(CanonicalBinding("engine:sdl,guid:abc,port:0,button:1") !=
+            CanonicalBinding("engine:sdl,guid:abc,port:0,button:2"));
+    REQUIRE(CanonicalBinding("engine:sdl,guid:abc,port:0,motion:0") != CanonicalBinding(""));
+}
+
 TEST_CASE("Disconnect and first free slot", "[channel][players]") {
     auto players = MakePlayers();
     REQUIRE(Channel::Players::FirstFreeSlot(players) == 2);

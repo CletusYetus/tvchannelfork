@@ -6,7 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 // Player slot rules of the Controllers page, over any array of player records with a
 // `connected` flag (Settings::PlayerInput in the app, a small struct in tests).
@@ -56,6 +59,31 @@ constexpr int FirstFreeSlot(const std::array<Player, N>& players) {
         }
     }
     return -1;
+}
+
+// A binding (a serialized parameter list such as "engine:sdl,port:0,button:1") as a value, so
+// two that mean the same compare equal: empty however it is written ("" or "[empty]"), and its
+// parameters in one order whatever order they were saved in. Escaped separators stay escaped.
+inline std::string CanonicalBinding(std::string_view binding) {
+    if (binding.empty() || binding == "[empty]") {
+        return {};
+    }
+    std::vector<std::string_view> parts;
+    std::size_t start = 0;
+    while (start <= binding.size()) {
+        const std::size_t end = std::min(binding.find(',', start), binding.size());
+        parts.push_back(binding.substr(start, end - start));
+        start = end + 1;
+    }
+    std::sort(parts.begin(), parts.end());
+    std::string result;
+    for (const auto part : parts) {
+        if (!result.empty()) {
+            result += ',';
+        }
+        result += part;
+    }
+    return result;
 }
 
 } // namespace Channel::Players

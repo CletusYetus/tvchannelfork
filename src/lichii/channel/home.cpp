@@ -52,6 +52,7 @@
 #include "lichii/channel/music.h"
 #include "lichii/channel/order.h"
 #include "lichii/channel/path_case.h"
+#include "lichii/channel/players.h"
 #include "lichii/channel/sounds.h"
 #include "lichii/channel/users_page.h"
 #include "lichii/game/artwork_image.h"
@@ -2184,10 +2185,20 @@ void Home::CheckPlayerOne(bool startup) {
     const bool pad_missing =
         on_pad && std::none_of(pads.begin(), pads.end(),
                                [&](const auto& pad) { return uses(one, pad); });
+    // Compared by value: Settings may save an unchanged binding in another form ("" as
+    // "[empty]", its parameters in another order).
     const auto bindings = [](const Settings::PlayerInput& player) {
-        std::vector<std::string> all(player.buttons.begin(), player.buttons.end());
-        all.insert(all.end(), player.analogs.begin(), player.analogs.end());
-        all.insert(all.end(), player.motions.begin(), player.motions.end());
+        std::vector<std::string> all;
+        all.reserve(player.buttons.size() + player.analogs.size() + player.motions.size());
+        for (const auto& binding : player.buttons) {
+            all.push_back(Players::CanonicalBinding(binding));
+        }
+        for (const auto& binding : player.analogs) {
+            all.push_back(Players::CanonicalBinding(binding));
+        }
+        for (const auto& binding : player.motions) {
+            all.push_back(Players::CanonicalBinding(binding));
+        }
         return all;
     };
     // A controller Lichii chose itself, with its bindings as Lichii set them: replacing it
