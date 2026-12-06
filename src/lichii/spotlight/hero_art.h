@@ -7,6 +7,7 @@
 #include <memory>
 #include <QCache>
 #include <QColor>
+#include <QHash>
 #include <QImage>
 #include <QList>
 #include <QObject>
@@ -45,6 +46,9 @@ public:
     void ClearCustom(u64 program_id);
     // Where the game's banner is kept on disk.
     static QString Path(u64 program_id);
+    // The game's banner read from disk, chosen as the lookup chooses it: the picked one, else the
+    // one found online. Null if neither can be read.
+    static QImage Saved(u64 program_id);
 
     // Draws art sharp into bounds: wide art covers them, narrower art fills their height on the
     // right and fades out to the left.
@@ -62,6 +66,7 @@ private:
     struct Lookup {
         u64 program_id;
         QString title;
+        u64 generation = 0; // The game's generation when the lookup started.
     };
 
     explicit HeroArt(QObject* parent);
@@ -69,13 +74,14 @@ private:
 
     void StartNext();
     void SearchIiDB(const Lookup& lookup, QStringList searched, bool failed);
-    // from_custom: the image is the user's own banner, read from its file.
     void Finish(const Lookup& lookup, const QImage& image, const QStringList& searched,
-                bool failed, bool from_custom = false);
+                bool failed);
 
     QCache<u64, QImage> images;
     QSet<u64> pending;
     QSet<u64> without_art;
+    // Counts each game's banner changes by the user: a lookup started before one is stale.
+    QHash<u64, u64> generations;
     QList<Lookup> queue;
     bool running = false;
     std::shared_ptr<std::atomic_bool> cancel{std::make_shared<std::atomic_bool>(false)};

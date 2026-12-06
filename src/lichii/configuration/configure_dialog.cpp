@@ -1005,7 +1005,7 @@ void ConfigureDialog::BuildArtwork(int category) {
                                                    : tr("No icon")));
         QImage banner = Spotlight::HeroArt::Instance().Image(id);
         if (banner.isNull() && id != 0) {
-            banner = QImage(Spotlight::HeroArt::Path(id));
+            banner = Spotlight::HeroArt::Saved(id);
         }
         banner_preview->setPixmap(ArtworkPreview(banner, banner_preview->size(), ratio,
                                                  tr("No banner yet")));

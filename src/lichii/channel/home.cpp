@@ -494,6 +494,8 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
         if (!HeldTileStill(tile, path) || (source == HoldSource::Pad && !PadAHeld())) {
             return;
         }
+        // The held tile is the one picked up, wherever another pointer moved the focus.
+        Select(tile);
         StartEditing();
         // The held tile is picked up straight away, unless it is the first, which stays put.
         carrying = tile != 0;
@@ -1593,7 +1595,7 @@ void Home::mouseMoveEvent(QMouseEvent* event) {
     // The real mouse is player 1; the pointer layer marks its own events with the player.
     focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const QPoint pos = Canvas::Map(this, event->position());
-    if (hold_source == HoldSource::Mouse &&
+    if (hold_source == HoldSource::Mouse && focus_player == 0 &&
         QLineF(press_pos, QPointF(pos)).length() > 14) {
         // Moved away before it counted as a hold.
         CancelHold();
@@ -1641,6 +1643,12 @@ void Home::mouseMoveEvent(QMouseEvent* event) {
         SetZone(Zone::Top);
     } else {
         over = false;
+    }
+    // Player 1 moving the focus off a tile held with the pad or a key lets it go unopened;
+    // another player's pointer only moves the shared focus.
+    if ((hold_source == HoldSource::Pad || hold_source == HoldSource::Key) && focus_player == 0 &&
+        (zone != Zone::Grid || selected != hold_tile)) {
+        CancelHold();
     }
     // The logo shakes when the pointer comes onto it.
     const bool on_logo = LogoRect().adjusted(-8, -8, 8, 8).contains(pos);
@@ -1755,14 +1763,17 @@ void Home::CancelHold() {
 }
 
 bool Home::HeldTileStill(int tile, const QString& path) const {
-    return tile >= 0 && tile == selected && tile < tiles.size() && tiles[tile].path == path;
+    return tile >= 0 && tile < tiles.size() && tiles[tile].path == path &&
+           tile / Grid::PageSize(Shape()) == page && !IsGone(tile) && !HasOverlay() &&
+           QApplication::activeModalWidget() == nullptr;
 }
 
 void Home::HoldReleased() {
     const int tile = hold_tile;
     const QString path = hold_path;
     CancelHold();
-    if (HeldTileStill(tile, path) && zone == Zone::Grid) {
+    if (HeldTileStill(tile, path)) {
+        Select(tile);
         Activate();
         last_focus_key = FocusKey();
     }

@@ -173,7 +173,8 @@ private:
     void StartHold(int tile, HoldSource source);
     // The press ended before it counted as a hold: an ordinary press.
     void HoldReleased();
-    // The held tile is still the selected one, holding the same game.
+    // The held tile still holds the same game and can be opened from this page. Only the held
+    // tile counts: another player's pointer may have moved the shared focus meanwhile.
     bool HeldTileStill(int tile, const QString& path) const;
     void CancelHold();
     void StartEditing();

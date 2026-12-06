@@ -1574,7 +1574,7 @@ void ConfigurePerGame::UpdateBannerPreview() {
     }
     QImage art = Spotlight::HeroArt::Instance().Image(title_id);
     if (art.isNull() && title_id != 0) {
-        art = QImage(Spotlight::HeroArt::Path(title_id));
+        art = Spotlight::HeroArt::Saved(title_id);
     }
     const qreal ratio = banner_image->devicePixelRatioF();
     QPixmap preview(banner_image->size() * ratio);
