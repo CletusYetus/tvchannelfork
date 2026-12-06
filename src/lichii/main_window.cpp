@@ -5927,6 +5927,15 @@ void MainWindow::ResumeWhenButtonsReleased() {
     }
     guide_was_down = true; // A guide press still held must not reopen the overlay.
     SetChannelGameState(static_cast<int>(Channel::GameState::State::Running));
+    // Lichii went to the background while the press was held: with Pause When in Background on,
+    // the game is left as that pause leaves it, and starts when Lichii is active again.
+    if (UISettings::values.pause_when_in_background &&
+        QGuiApplication::applicationState() != Qt::ApplicationActive) {
+        auto_paused = true;
+        game_paused = false;
+        UpdatePointerState();
+        return;
+    }
     OnStartGame();
 }
 

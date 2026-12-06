@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#include <vector>
 
 #include <QApplication>
 #include <QKeyEvent>
@@ -452,21 +453,21 @@ void PointerLayer::Poll() {
 
     // Then every game controller read directly. One a connected record maps (see OwnerOf) lends
     // its owner its gyro when the mapping has none (motion on keys, say); any other takes the
-    // first free player.
+    // first free player. Owned pads go first, so a free pad never takes the player of an owner
+    // that reads a pad of its own (below).
     std::array<bool, MaxPlayers> taken{};
     const auto snapshot = pads->Snapshot();
-    for (const auto& pad : snapshot) {
-        int slot = OwnerOf(settings_players, pad);
+    const auto read_pad = [&](const PadReader::Pad& pad, int slot) {
         const bool owner_reads = slot >= 0 && inputs[static_cast<std::size_t>(slot)].connected;
         // A Joy-Con pair read directly (free, or its owner's record gave no input) is read once,
         // as the pair: not again Joy-Con by Joy-Con.
         if (const auto* pair = PadReader::PairOf(pad, snapshot);
             !owner_reads && pair != nullptr && OwnerOf(settings_players, *pair) == slot) {
-            continue;
+            return;
         }
         // An owner reads one controller directly at most.
         if (slot >= 0 && !owner_reads && taken[static_cast<std::size_t>(slot)]) {
-            continue;
+            return;
         }
         if (owner_reads) {
             Input& in = inputs[static_cast<std::size_t>(slot)];
@@ -475,7 +476,7 @@ void PointerLayer::Poll() {
                 in.yaw = pad.yaw;
                 in.pitch = pad.pitch;
             }
-            continue;
+            return;
         }
         // An owner whose record gave no input (it acts through a controller an earlier player
         // owns) reads this pad of its own directly.
@@ -486,13 +487,25 @@ void PointerLayer::Poll() {
             }
         }
         if (slot < 0) {
-            continue;
+            return;
         }
         const auto s = static_cast<std::size_t>(slot);
         taken[s] = true;
         inputs[s] = Input{true,       true,        pad.buttons,  pad.has_gyro, pad.yaw,
                           pad.pitch,  pad.left_x,  pad.left_y,   pad.right_x,  pad.right_y};
         inputs[s].source = "pad:" + pad.guid + ":" + pad.guid2 + ":" + std::to_string(pad.port);
+    };
+    std::vector<int> owners;
+    owners.reserve(snapshot.size());
+    for (const auto& pad : snapshot) {
+        owners.push_back(OwnerOf(settings_players, pad));
+    }
+    for (const bool owned : {true, false}) {
+        for (std::size_t p = 0; p < snapshot.size(); ++p) {
+            if ((owners[p] >= 0) == owned) {
+                read_pad(snapshot[p], owners[p]);
+            }
+        }
     }
 
     for (int i = 0; i < MaxPlayers; ++i) {
