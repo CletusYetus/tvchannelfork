@@ -2779,11 +2779,15 @@ void Home::paintEvent(QPaintEvent*) {
     if (!editing && !selected_rect.isNull() && selected >= 0 && selected < tiles.size() &&
         !IsBlank(tiles[selected])) {
         p.setFont(name_font);
+        // At most the canvas less its margins and the label's padding: a small window's canvas
+        // can be narrower than a wide tile's name.
+        const qreal canvas_width = Canvas::Width(this);
+        const qreal room = std::min(selected_rect.width() * 1.4, canvas_width - 16.0 - 28.0);
         const QString name = p.fontMetrics().elidedText(tiles[selected].title, Qt::ElideRight,
-                                                        static_cast<int>(selected_rect.width() * 1.4));
+                                                        std::max(static_cast<int>(room), 0));
         const qreal w = p.fontMetrics().horizontalAdvance(name) + 28;
         QRectF label(selected_rect.center().x() - w / 2, selected_rect.bottom() - 18, w, 34);
-        label.moveLeft(std::clamp(label.left(), 8.0, Canvas::Width(this) - w - 8.0));
+        label.moveLeft(std::clamp(label.left(), 8.0, std::max(8.0, canvas_width - w - 8.0)));
         Theme::PaintGlass(p, label, 17, Theme::Glass(), focus_color, 2);
         p.setPen(Theme::Ink());
         p.drawText(label, Qt::AlignCenter, name);
