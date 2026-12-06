@@ -7,7 +7,6 @@
 #include <memory>
 #include <QCache>
 #include <QColor>
-#include <QHash>
 #include <QImage>
 #include <QList>
 #include <QObject>
@@ -27,9 +26,10 @@ class Client;
 
 namespace Spotlight {
 
-// Wide art for the launcher hero and the loading screen: a SteamGridDB hero, else the widest iiDB
-// box art, cached under <user>/artwork/hero. Each game is looked up at most once, in the
-// background and only with an API key. A game no source has art for gets a marker naming the
+// Wide art for the launcher hero and the loading screen: the user's own banner, else a SteamGridDB
+// hero (with the user's key or through the proxy), else the widest iiDB box art with an iiDB key,
+// cached under <user>/artwork/hero. Each game is looked up at most once, in the background, and
+// only while automatic artwork is on. A game no source has art for gets a marker naming the
 // sources searched, so it is asked again only when a key for another source is added.
 class HeroArt final : public QObject {
     Q_OBJECT
@@ -40,15 +40,26 @@ public:
     // Null while the art loads and for a game without art.
     QImage Image(u64 program_id) const;
     void Request(u64 program_id, const QString& title);
-    // A banner the user picked for this game; replaces any found online. False if not saved.
-    bool SetCustom(u64 program_id, const QImage& image);
-    // Forgets the game's banner so it is looked up again.
-    void ClearCustom(u64 program_id);
-    // Where the game's banner is kept on disk.
-    static QString Path(u64 program_id);
-    // The game's banner read from disk, chosen as the lookup chooses it: the picked one, else the
-    // one found online. Null if neither can be read.
+    // Looks a game up behind every game shown, once per session; art already on disk stays there.
+    void Prefetch(u64 program_id, const QString& title);
+
+    bool HasCustom(u64 program_id) const;
+    bool IsPending(u64 program_id) const {
+        return pending.contains(program_id);
+    }
+    // The user's own banner, shown instead of the looked up one until Reset.
+    bool SetCustom(u64 program_id, const QString& title, const QImage& image);
+    // Takes the banner from this SteamGridDB game from now on (0: the game found by name).
+    void SetChosenGame(u64 program_id, const QString& title, int game_id);
+    // Drops the user's banner and chosen game, and looks the banner up again.
+    void Reset(u64 program_id, const QString& title);
+    // Drops the user's banner only: the chosen game stays, and the banner found for it is shown.
+    void RemoveCustom(u64 program_id, const QString& title);
+    // The game's banner read from disk, chosen as the lookup chooses it: the user's own, else the
+    // one found online. Null if neither can be read. For a picture of a game not looked up yet.
     static QImage Saved(u64 program_id);
+    // The folder the banners are kept in.
+    static QString Folder();
 
     // Draws art sharp into bounds: wide art covers them, narrower art fills their height on the
     // right and fades out to the left.
@@ -60,13 +71,14 @@ public:
     static QColor Tint(const QPixmap& icon);
 
 signals:
+    // A game's art loaded or changed, or its lookup ended without art.
     void Ready(u64 program_id);
 
 private:
     struct Lookup {
         u64 program_id;
         QString title;
-        u64 generation = 0; // The game's generation when the lookup started.
+        bool prefetch;
     };
 
     explicit HeroArt(QObject* parent);
@@ -74,15 +86,17 @@ private:
 
     void StartNext();
     void SearchIiDB(const Lookup& lookup, QStringList searched, bool failed);
-    // `stored`: the lookup saved `image` as the game's banner found online.
     void Finish(const Lookup& lookup, const QImage& image, const QStringList& searched,
-                bool failed, bool stored = false);
+                bool failed, bool keep_asking = false);
+    void LookUpAgain(u64 program_id, const QString& title);
 
     QCache<u64, QImage> images;
     QSet<u64> pending;
     QSet<u64> without_art;
-    // Counts each game's banner changes by the user: a lookup started before one is stale.
-    QHash<u64, u64> generations;
+    // Games shown while their lookup was pending, and games whose files changed during one.
+    QSet<u64> requested;
+    QSet<u64> redo;
+    QSet<u64> prefetched;
     QList<Lookup> queue;
     bool running = false;
     std::shared_ptr<std::atomic_bool> cancel{std::make_shared<std::atomic_bool>(false)};

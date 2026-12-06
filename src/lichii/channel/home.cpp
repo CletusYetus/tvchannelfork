@@ -747,9 +747,11 @@ void Home::Rebuild() {
     } else {
         PageChanged(); // Also back if the refresh moved it to another page.
     }
+    // Banners are looked up behind the games shown (the library does so too, and a suspended
+    // game's own tile isn't in it); an open banner asks for its own (OpenBanner).
     for (const auto& tile : tiles) {
         if (tile.program_id != 0) {
-            Spotlight::HeroArt::Instance().Request(tile.program_id, tile.title);
+            Spotlight::HeroArt::Instance().Prefetch(tile.program_id, tile.title);
         }
     }
     update();

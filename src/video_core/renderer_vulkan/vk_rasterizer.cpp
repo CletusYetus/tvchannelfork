@@ -739,6 +739,10 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                !query_cache.page_filter.Any(addr, size) &&
                !buffer_cache_runtime.Nx2Slots().HasOwed();
     });
+    texture_cache.SetPendingCpuWrites(
+        [this](const std::function<void(DAddr, size_t)>& callback) {
+            gpu.ForEachPendingCpuWrite(callback);
+        });
     VideoCommon::GpuSplit::Get().SetIdleHook(
         [](void* argument) {
             auto* const rasterizer = static_cast<RasterizerVulkan*>(argument);
@@ -3991,7 +3995,7 @@ void RasterizerVulkan::SubmitNx2ListCopies() {
     // Batched like fences (DeferFlush): one submission per dispatch was ~6,000 a second in Hyrule
     // Warriors: Age of Imprisonment fights. A front that waits on a copy whose tick isn't
     // submitted yet has the back submit it between entries (IsGpuTickDone, WaitSubmittedTick).
-    if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick()) && !scheduler.DeferFlush()) {
+    if (buffer_cache.Nx2CopyListPages(scheduler.CurrentTick(), true) && !scheduler.DeferFlush()) {
         scheduler.Flush();
     }
 }

@@ -6,6 +6,7 @@
 #include <fmt/format.h>
 #include <QApplication>
 #include <QFile>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QLinearGradient>
 #include <QPainter>
@@ -23,6 +24,7 @@
 #include "lichii/spotlight/hero_art.h"
 #include "lichii/spotlight/theme.h"
 #include "lichii/util/icon_search.h"
+#include "lichii/util/steamgriddb.h"
 #include "qt_common/config/uisettings.h"
 
 namespace Spotlight {
@@ -47,43 +49,27 @@ bool WriteFile(const QString& path, const auto& write) {
     return file.open(QIODevice::WriteOnly) && write(file) && file.commit();
 }
 
-// The user's own banner has its own file, so a lookup finishing later never replaces it.
-constexpr std::string_view CustomExtension = "custom.jpg";
-// A banner found online is written here first, and becomes the banner (`jpg`) on the thread that
-// counts picks and removals, once its lookup is known to be current (see HeroArt::Finish()).
-constexpr std::string_view FoundExtension = "found.jpg";
-
-QImage Store(u64 program_id, QImage image, bool* written, std::string_view extension) {
-    if (written != nullptr) {
-        *written = false;
-    }
+QImage Prepare(QImage image) {
     if (image.isNull()) {
         return {};
     }
     if (image.width() > MaxSide || image.height() > MaxSide) {
         image = image.scaled(MaxSide, MaxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
-    image = image.convertToFormat(QImage::Format_RGB32);
-    const bool ok = WriteFile(ArtPath(program_id, extension),
-                              [&image](QSaveFile& file) { return image.save(&file, "JPG", 90); });
-    if (!ok) {
-        LOG_WARNING(Frontend, "Cannot save the hero art of {:016X}", program_id);
-    }
-    if (written != nullptr) {
-        *written = ok;
-    }
-    return image;
+    return image.convertToFormat(QImage::Format_RGB32);
 }
 
-// The banner on disk: the user's own, else the one found online. A file that can't be decoded
-// is passed over.
-QImage ReadSaved(u64 program_id) {
-    for (const std::string_view extension : {CustomExtension, std::string_view{"jpg"}}) {
-        if (QImage image(ArtPath(program_id, extension)); !image.isNull()) {
-            return image;
-        }
+bool Save(u64 program_id, const QImage& image, std::string_view extension) {
+    return WriteFile(ArtPath(program_id, extension),
+                     [&image](QSaveFile& file) { return image.save(&file, "JPG", 90); });
+}
+
+QImage Store(u64 program_id, QImage image) {
+    image = Prepare(std::move(image));
+    if (!image.isNull() && !Save(program_id, image, "jpg")) {
+        LOG_WARNING(Frontend, "Cannot save the hero art of {:016X}", program_id);
     }
-    return {};
+    return image;
 }
 
 struct DiskResult {
@@ -91,37 +77,66 @@ struct DiskResult {
     QStringList searched;
     bool failed = false;
     bool ask_iidb = false;
-    bool stored = false; // `image` was found online and saved.
+    // A prefetch found art on disk and left it there.
+    bool on_disk = false;
+    // Automatic lookups are off, so nothing was searched.
+    bool skipped = false;
+    // A source was searched, so the marker changes.
+    bool searched_now = false;
 };
 
-DiskResult LoadOrLookUp(u64 program_id, const QString& title, const std::string& steamgriddb_key,
-                        bool iidb_key, const std::atomic_bool& cancel) {
+struct LookupSettings {
+    std::string steamgriddb_key;
+    bool automatic = true;
+    bool iidb_key = false;
+};
+
+DiskResult LoadOrLookUp(u64 program_id, const QString& title, bool prefetch,
+                        const LookupSettings& settings, const std::atomic_bool& cancel) {
     DiskResult out;
-    out.image = ReadSaved(program_id);
-    if (!out.image.isNull()) {
-        return out;
+    for (const std::string_view extension : {"custom.jpg", "jpg"}) {
+        if (prefetch) {
+            if (QFile::exists(ArtPath(program_id, extension))) {
+                out.on_disk = true;
+                return out;
+            }
+        } else if (QImage image(ArtPath(program_id, extension)); !image.isNull()) {
+            out.image = std::move(image);
+            return out;
+        }
     }
-    // One left by a lookup that Lichii closed before it finished.
-    QFile::remove(ArtPath(program_id, FoundExtension));
     if (QFile marker(ArtPath(program_id, "none")); marker.open(QIODevice::ReadOnly)) {
         out.searched = QString::fromUtf8(marker.read(256)).split(u',', Qt::SkipEmptyParts);
     }
-    if (!steamgriddb_key.empty() && !out.searched.contains(SteamGridDbSource)) {
+    if (!settings.automatic) {
+        out.skipped = true;
+        return out;
+    }
+    if (!out.searched.contains(SteamGridDbSource)) {
         // Switch 2 titles are often remakes that share the name of an older game.
-        auto result = LookUpSteamGridDbArtwork(title.toStdString(), steamgriddb_key, cancel,
-                                               (program_id >> 56) == 0x04, SteamGridDbArt::Hero);
+        auto result = LookUpSteamGridDbArtwork(title.toStdString(), settings.steamgriddb_key,
+                                               cancel, (program_id >> 56) == 0x04,
+                                               SteamGridDbArt::Hero,
+                                               SteamGridDb::ChosenGame(program_id));
         if (result.status == ArtworkLookupStatus::Found) {
-            out.image = Store(program_id, std::move(result.image), &out.stored, FoundExtension);
+            out.image = Store(program_id, std::move(result.image));
             return out;
         }
         if (result.status == ArtworkLookupStatus::NotFound) {
             out.searched.append(SteamGridDbSource);
+            out.searched_now = true;
         } else {
             out.failed = true;
         }
     }
-    out.ask_iidb = iidb_key && !out.searched.contains(IiDbSource);
+    out.ask_iidb = settings.iidb_key && !out.searched.contains(IiDbSource);
     return out;
+}
+
+void RemoveArt(u64 program_id, std::initializer_list<std::string_view> extensions) {
+    for (const std::string_view extension : extensions) {
+        QFile::remove(ArtPath(program_id, extension));
+    }
 }
 
 double Aspect(const IiDB::Asset& asset) {
@@ -153,44 +168,20 @@ HeroArt::~HeroArt() {
     pool.waitForDone();
 }
 
-QString HeroArt::Path(u64 program_id) {
-    // The picked banner only while it can be decoded, as for the lookup.
-    const QString custom = ArtPath(program_id, CustomExtension);
-    return QFile::exists(custom) && !QImage(custom).isNull() ? custom : ArtPath(program_id, "jpg");
-}
-
 QImage HeroArt::Saved(u64 program_id) {
-    return program_id == 0 ? QImage{} : ReadSaved(program_id);
-}
-
-bool HeroArt::SetCustom(u64 program_id, const QImage& image) {
-    if (program_id == 0 || image.isNull()) {
-        return false;
-    }
-    bool written = false;
-    const QImage stored = Store(program_id, image, &written, CustomExtension);
-    if (stored.isNull() || !written) {
-        return false;
-    }
-    QFile::remove(ArtPath(program_id, "none"));
-    ++generations[program_id];
-    without_art.remove(program_id);
-    images.insert(program_id, new QImage(stored), std::max<qsizetype>(1, stored.sizeInBytes() / 1024));
-    emit Ready(program_id);
-    return true;
-}
-
-void HeroArt::ClearCustom(u64 program_id) {
     if (program_id == 0) {
-        return;
+        return {};
     }
-    QFile::remove(ArtPath(program_id, CustomExtension));
-    QFile::remove(ArtPath(program_id, "jpg"));
-    QFile::remove(ArtPath(program_id, "none"));
-    ++generations[program_id];
-    images.remove(program_id);
-    without_art.remove(program_id);
-    emit Ready(program_id);
+    for (const std::string_view extension : {"custom.jpg", "jpg"}) {
+        if (QImage image(ArtPath(program_id, extension)); !image.isNull()) {
+            return image;
+        }
+    }
+    return {};
+}
+
+QString HeroArt::Folder() {
+    return QFileInfo(ArtPath(0, "jpg")).absolutePath();
 }
 
 QImage HeroArt::Image(u64 program_id) const {
@@ -200,13 +191,80 @@ QImage HeroArt::Image(u64 program_id) const {
 
 void HeroArt::Request(u64 program_id, const QString& title) {
     if (program_id == 0 || title.trimmed().isEmpty() || images.contains(program_id) ||
-        pending.contains(program_id) || without_art.contains(program_id)) {
+        without_art.contains(program_id)) {
+        return;
+    }
+    requested.insert(program_id);
+    if (pending.contains(program_id)) {
+        // A waiting prefetch of the game on screen goes first. A running one asks again in Finish.
+        const auto queued = std::ranges::find(queue, program_id, &Lookup::program_id);
+        if (queued != queue.end() && queued->prefetch) {
+            Lookup lookup = *queued;
+            lookup.prefetch = false;
+            queue.erase(queued);
+            queue.prepend(lookup);
+        }
         return;
     }
     pending.insert(program_id);
     // The game asked for last is the one on screen.
-    queue.prepend({program_id, title.trimmed()});
+    queue.prepend({program_id, title.trimmed(), false});
     StartNext();
+}
+
+void HeroArt::Prefetch(u64 program_id, const QString& title) {
+    if (program_id == 0 || title.trimmed().isEmpty() || images.contains(program_id) ||
+        pending.contains(program_id) || without_art.contains(program_id) ||
+        prefetched.contains(program_id) || !UISettings::values.steamgriddb_auto_art.GetValue()) {
+        return;
+    }
+    prefetched.insert(program_id);
+    pending.insert(program_id);
+    queue.append({program_id, title.trimmed(), true});
+    StartNext();
+}
+
+bool HeroArt::HasCustom(u64 program_id) const {
+    return QFile::exists(ArtPath(program_id, "custom.jpg"));
+}
+
+bool HeroArt::SetCustom(u64 program_id, const QString& title, const QImage& image) {
+    const QImage prepared = Prepare(image);
+    if (program_id == 0 || prepared.isNull() || !Save(program_id, prepared, "custom.jpg")) {
+        return false;
+    }
+    LookUpAgain(program_id, title);
+    return true;
+}
+
+void HeroArt::SetChosenGame(u64 program_id, const QString& title, int game_id) {
+    SteamGridDb::SetChosenGame(program_id, game_id);
+    RemoveArt(program_id, {"jpg", "none"});
+    LookUpAgain(program_id, title);
+}
+
+void HeroArt::Reset(u64 program_id, const QString& title) {
+    SteamGridDb::SetChosenGame(program_id, 0);
+    RemoveArt(program_id, {"custom.jpg", "jpg", "none"});
+    LookUpAgain(program_id, title);
+}
+
+void HeroArt::RemoveCustom(u64 program_id, const QString& title) {
+    RemoveArt(program_id, {"custom.jpg"});
+    LookUpAgain(program_id, title);
+}
+
+void HeroArt::LookUpAgain(u64 program_id, const QString& title) {
+    images.remove(program_id);
+    without_art.remove(program_id);
+    if (pending.contains(program_id)) {
+        // The lookup under way started from the old files; Finish drops its result and asks again.
+        redo.insert(program_id);
+        requested.insert(program_id);
+        return;
+    }
+    emit Ready(program_id);
+    Request(program_id, title);
 }
 
 void HeroArt::StartNext() {
@@ -214,22 +272,36 @@ void HeroArt::StartNext() {
         return;
     }
     running = true;
-    Lookup lookup = queue.takeFirst();
-    lookup.generation = generations.value(lookup.program_id);
+    const Lookup lookup = queue.takeFirst();
     auto* const watcher = new QFutureWatcher<DiskResult>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, lookup] {
         watcher->deleteLater();
         const DiskResult result = watcher->result();
-        if (result.image.isNull() && result.ask_iidb && !*cancel) {
+        // iiDB is asked only for the game on screen: its key is the user's own. A prefetch that
+        // leaves it to ask keeps the game open for that.
+        if (result.image.isNull() && result.ask_iidb && !lookup.prefetch && !*cancel &&
+            !redo.contains(lookup.program_id)) {
+            if (!UISettings::values.steamgriddb_auto_art.GetValue()) {
+                // Turned off during the lookup: iiDB is asked once it is on again.
+                Finish(lookup, {}, result.searched_now ? result.searched : QStringList{}, true,
+                       true);
+                return;
+            }
             SearchIiDB(lookup, result.searched, result.failed);
             return;
         }
-        Finish(lookup, result.image, result.searched, result.failed, result.stored);
+        Finish(lookup, result.image, result.searched_now ? result.searched : QStringList{},
+               result.failed || result.skipped,
+               result.on_disk || result.skipped || (result.image.isNull() && result.ask_iidb));
     });
     watcher->setFuture(QtConcurrent::run(
-        &pool, [lookup, key = UISettings::values.steamgriddb_api_key.GetValue(),
-                iidb_key = !IiDB::SessionKey().isEmpty(), cancel_flag = cancel] {
-            return LoadOrLookUp(lookup.program_id, lookup.title, key, iidb_key, *cancel_flag);
+        &pool, [lookup,
+                settings = LookupSettings{UISettings::values.steamgriddb_api_key.GetValue(),
+                                          UISettings::values.steamgriddb_auto_art.GetValue(),
+                                          !IiDB::SessionKey().isEmpty()},
+                cancel_flag = cancel] {
+            return LoadOrLookUp(lookup.program_id, lookup.title, lookup.prefetch, settings,
+                                *cancel_flag);
         }));
 }
 
@@ -285,24 +357,17 @@ void HeroArt::SearchIiDB(const Lookup& lookup, QStringList searched, bool failed
                                                Finish(lookup, {}, searched, true);
                                                return;
                                            }
-                                           auto* const watcher =
-                                               new QFutureWatcher<DiskResult>(this);
+                                           auto* const watcher = new QFutureWatcher<QImage>(this);
                                            connect(watcher, &QFutureWatcherBase::finished, this,
                                                    [this, watcher, lookup, searched, failed] {
                                                        watcher->deleteLater();
-                                                       const DiskResult saved = watcher->result();
-                                                       Finish(lookup, saved.image, searched,
-                                                              failed, saved.stored);
+                                                       Finish(lookup, watcher->result(), searched,
+                                                              failed);
                                                    });
                                            watcher->setFuture(QtConcurrent::run(
                                                &pool, [id = lookup.program_id, bytes] {
-                                                   DiskResult saved;
-                                                   saved.image = Store(
-                                                       id,
-                                                       ArtworkImage::Decode(bytes,
-                                                                            {MaxSide, MaxSide}),
-                                                       &saved.stored, FoundExtension);
-                                                   return saved;
+                                                   return Store(id, ArtworkImage::Decode(
+                                                                        bytes, {MaxSide, MaxSide}));
                                                }));
                                        });
                     });
@@ -311,51 +376,43 @@ void HeroArt::SearchIiDB(const Lookup& lookup, QStringList searched, bool failed
 }
 
 void HeroArt::Finish(const Lookup& lookup, const QImage& image, const QStringList& searched,
-                     bool failed, bool stored) {
+                     bool failed, bool keep_asking) {
     running = false;
-    if (lookup.generation != generations.value(lookup.program_id)) {
-        // The user picked or removed a banner while this was looked up, so what it read may be
-        // gone. A picked banner is in the cache already; otherwise the game is looked up again.
-        // What this lookup found never becomes the banner. Lookups run one at a time, so no other
-        // one wrote it.
-        if (stored) {
-            QFile::remove(ArtPath(lookup.program_id, FoundExtension));
-        }
-        if (images.contains(lookup.program_id)) {
-            pending.remove(lookup.program_id);
-        } else {
-            queue.prepend(lookup);
-        }
-        StartNext();
-        return;
-    }
-    pending.remove(lookup.program_id);
-    if (stored) {
-        const QString banner = ArtPath(lookup.program_id, "jpg");
-        QFile::remove(banner);
-        if (!QFile::rename(ArtPath(lookup.program_id, FoundExtension), banner)) {
-            LOG_WARNING(Frontend, "Cannot save the hero art of {:016X}", lookup.program_id);
-        }
-    }
-    // A picked banner read from its file is shown like any other; one that can't be decoded
-    // doesn't hold back the fallback found instead.
-    if (images.contains(lookup.program_id)) {
+    const u64 id = lookup.program_id;
+    pending.remove(id);
+    if (redo.remove(id)) {
+        RemoveArt(id, {"jpg", "none"});
+        emit Ready(id);
+        Request(id, lookup.title);
         StartNext();
         return;
     }
     if (!image.isNull()) {
-        images.insert(lookup.program_id, new QImage(image),
-                      std::max<qsizetype>(1, image.sizeInBytes() / 1024));
-        emit Ready(lookup.program_id);
-    } else {
-        without_art.insert(lookup.program_id);
-        if (!failed && !searched.isEmpty() && !*cancel &&
-            !WriteFile(ArtPath(lookup.program_id, "none"), [&searched](QSaveFile& file) {
-                return file.write(searched.join(u',').toUtf8()) >= 0;
-            })) {
-            LOG_WARNING(Frontend, "Cannot save the hero art marker of {:016X}", lookup.program_id);
-        }
+        requested.remove(id);
+        images.insert(id, new QImage(image), std::max<qsizetype>(1, image.sizeInBytes() / 1024));
+        emit Ready(id);
+        StartNext();
+        return;
     }
+    if (!failed && !searched.isEmpty() && !*cancel &&
+        !WriteFile(ArtPath(id, "none"), [&searched](QSaveFile& file) {
+            return file.write(searched.join(u',').toUtf8()) >= 0;
+        })) {
+        LOG_WARNING(Frontend, "Cannot save the hero art marker of {:016X}", id);
+    }
+    if (keep_asking) {
+        // Art a prefetch left on disk loads once the game is shown, a source a prefetch skips is
+        // asked then, and a game skipped while automatic lookups were off is looked up when it is
+        // shown with them on.
+        if (requested.contains(id) && !failed) {
+            Request(id, lookup.title);
+        }
+    } else {
+        requested.remove(id);
+        without_art.insert(id);
+    }
+    // Views waiting on the lookup learn that it ended without art.
+    emit Ready(id);
     StartNext();
 }
 

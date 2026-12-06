@@ -1011,11 +1011,14 @@ void ConfigureDialog::BuildArtwork(int category) {
         }
         banner_preview->setPixmap(ArtworkPreview(banner, banner_preview->size(), ratio,
                                                  tr("No banner yet")));
-        for (auto* button : {choose_icon, choose_banner, remove_banner}) {
+        for (auto* button : {choose_icon, choose_banner}) {
             button->setEnabled(id != 0);
         }
-        // Remove only when there is a picked icon to remove.
+        // Remove only when there is a picked icon or banner to remove.
         remove_icon->setEnabled(id != 0 && has_custom);
+        remove_banner->setEnabled(
+            id != 0 && (Spotlight::HeroArt::Instance().HasCustom(id) ||
+                        !Channel::Art::AnimatedPath(id, Channel::Art::Slot::Banner).isEmpty()));
     };
     connect(game, &QComboBox::currentIndexChanged, block, [refresh](int) { refresh(); });
     connect(&Spotlight::HeroArt::Instance(), &Spotlight::HeroArt::Ready, block,
@@ -1090,7 +1093,7 @@ void ConfigureDialog::BuildArtwork(int category) {
                                  tr("Select a PNG, JPEG, BMP, WebP or GIF image."));
             return;
         }
-        if (!Spotlight::HeroArt::Instance().SetCustom(id, image)) {
+        if (!Spotlight::HeroArt::Instance().SetCustom(id, artwork_game_box->currentText(), image)) {
             QMessageBox::warning(this, tr("Banner not saved"),
                                  tr("The banner couldn't be saved. The previous banner is kept."));
             return;
@@ -1104,24 +1107,27 @@ void ConfigureDialog::BuildArtwork(int category) {
         }
         refresh();
     });
-    connect(remove_banner, &QAbstractButton::clicked, block, [current, refresh] {
+    connect(remove_banner, &QAbstractButton::clicked, block, [game, current, refresh] {
         Channel::Art::ClearAnimated(current().first, Channel::Art::Slot::Banner);
-        Spotlight::HeroArt::Instance().ClearCustom(current().first);
+        Spotlight::HeroArt::Instance().RemoveCustom(current().first, game->currentText());
         refresh();
     });
     refresh();
 
-    // Online sources: with a key, Lichii finds missing icons and banners by itself.
+    // Online sources: Lichii finds banners and missing icons by itself, with no key needed.
     auto* online = settings_page->AddSection(category, tr("Find pictures online"));
-    for (auto* edit : ui_tab->findChildren<QLineEdit*>()) {
-        if (edit->echoMode() == QLineEdit::Password) {
-            SettingsPage::AddRow(online, tr("SteamGridDB API key"),
-                                 tr("Free from steamgriddb.com (Preferences > API). Empty turns "
-                                    "the lookup off."),
-                                 QStringLiteral("key"), Tints::Gold(),
-                                 SettingsPage::BindLineEdit(edit));
-            break;
-        }
+    if (auto* automatic = ui_tab->findChild<QCheckBox*>(QStringLiteral("steamgriddb_auto_art"))) {
+        SettingsPage::AddRow(online, tr("Download artwork automatically"),
+                             tr("Banners and missing icons from SteamGridDB"),
+                             QStringLiteral("download-simple"), Tints::Gold(),
+                             SettingsPage::BindToggle(automatic));
+    }
+    if (auto* edit = ui_tab->findChild<QLineEdit*>(QStringLiteral("steamgriddb_api_key"))) {
+        SettingsPage::AddRow(online, tr("SteamGridDB API key"),
+                             tr("Optional: with your own key (steamgriddb.com, Preferences > API) "
+                                "Lichii asks SteamGridDB directly."),
+                             QStringLiteral("key"), Tints::Gold(),
+                             SettingsPage::BindLineEdit(edit));
     }
     if (auto* iidb = ui_tab->findChild<QAbstractButton*>(QStringLiteral("iidb_api_key"))) {
         SettingsPage::AddRow(online, tr("iiDB artwork API key"),
@@ -1130,7 +1136,7 @@ void ConfigureDialog::BuildArtwork(int category) {
     }
     auto* open_folder = SettingsPage::Manage(tr("Open"));
     connect(open_folder, &QAbstractButton::clicked, this, [] {
-        const QString folder = QFileInfo(Spotlight::HeroArt::Path(0)).absolutePath();
+        const QString folder = Spotlight::HeroArt::Folder();
         QDir().mkpath(folder);
         QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
     });
@@ -1983,7 +1989,7 @@ void ConfigureDialog::BuildSettings() {
     using Spotlight::AdvancedSection;
     for (const auto& [category, text] : std::initializer_list<std::pair<int, QString>>{
              {general, tr("Advanced: diagnostics for bug reports, screenshots and resets.")},
-             {library, tr("Advanced: artwork sources, the list view and the metadata cache.")},
+             {library, tr("Advanced: artwork, the list view and the metadata cache.")},
              {graphics, tr("Advanced: for troubleshooting a game or tuning performance. Each "
                            "section says when to touch it.")},
              {audio, tr("Set the host audio backend and the sound mode games see.")},
@@ -2108,12 +2114,16 @@ void ConfigureDialog::BuildSettings() {
     settings_page->SetAdvancedSections(
         library,
         {
-            AdvancedSection{tr("Artwork"),
-                            tr("Optional sources for missing icons and art"),
-                            0,
-                            {QStringLiteral("|%1|%2").arg(tr("SteamGridDB API key"),
-                                                          tr("Empty disables lookup")),
-                             QStringLiteral("iidb_api_key|%1").arg(tr("iiDB artwork API key"))}},
+            AdvancedSection{
+                tr("Artwork"),
+                tr("Where banners and missing icons come from"),
+                0,
+                {QStringLiteral("steamgriddb_auto_art|%1|%2")
+                     .arg(tr("Download artwork automatically"),
+                          tr("Banners and missing icons from SteamGridDB")),
+                 QStringLiteral("steamgriddb_api_key|%1|%2")
+                     .arg(tr("SteamGridDB API key"), tr("Optional: not needed for artwork")),
+                 QStringLiteral("iidb_api_key|%1").arg(tr("iiDB artwork API key"))}},
             AdvancedSection{
                 tr("Maintenance"),
                 tr("If the library shows stale names or icons"),
