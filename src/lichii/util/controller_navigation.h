@@ -7,6 +7,7 @@
 #include <QKeyEvent>
 #include <QObject>
 
+#include "common/common_types.h"
 #include "common/input.h"
 #include "common/settings_input.h"
 
@@ -14,6 +15,7 @@ namespace Core::HID {
 using ButtonValues = std::array<Common::Input::ButtonStatus, Settings::NativeButton::NumButtons>;
 using SticksValues = std::array<Common::Input::StickStatus, Settings::NativeAnalog::NumAnalogs>;
 enum class ControllerTriggerType;
+enum class NpadStyleIndex : u8;
 class EmulatedController;
 class HIDCore;
 } // namespace Core::HID
@@ -32,11 +34,21 @@ public:
     /// Settings::values.players are connected. Off by default: both are read whatever their state.
     void SetConnectedOnly(bool connected_only_);
 
+    /// The button that presses Enter for a controller of this type, as ControllerUpdateButton
+    /// maps it: A, or the button a single Joy-Con held sideways uses. NumButtons for a type
+    /// that presses no Enter.
+    static Settings::NativeButton::Values EnterButton(Core::HID::NpadStyleIndex type);
+
 signals:
     void TriggerKeyboardEvent(Qt::Key key);
+    /// Sent with each TriggerKeyboardEvent, saying where the key came from: `input` is the
+    /// native button, or NumButtons plus the native stick for a stick; `records` has bit 0 set
+    /// when player 1's record held it and bit 1 when the handheld's did.
+    void TriggerKeyboardEventFrom(Qt::Key key, int input, int records);
 
 private:
     void TriggerButton(Settings::NativeButton::Values native_button, Qt::Key key);
+    void Send(Qt::Key key, int input, int records);
     void ControllerUpdateEvent(Core::HID::ControllerTriggerType type);
 
     void ControllerUpdateButton();
@@ -48,6 +60,8 @@ private:
 
     Core::HID::ButtonValues button_values{};
     Core::HID::SticksValues stick_values{};
+    // Which records held each button (bit 0 player 1's, bit 1 the handheld's), for Send.
+    std::array<int, Settings::NativeButton::NumButtons> button_records{};
 
     int player1_callback_key{};
     int handheld_callback_key{};

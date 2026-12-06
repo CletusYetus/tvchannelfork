@@ -667,6 +667,7 @@ add_executable(channel_tests
     channel/path_case.cpp
     channel/players.cpp
     channel/pointer_math.cpp
+    channel/restart_args.cpp
 )
 target_include_directories(channel_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(channel_tests PRIVATE Catch2::Catch2WithMain)

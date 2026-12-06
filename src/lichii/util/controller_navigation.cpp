@@ -51,10 +51,30 @@ bool ControllerNavigation::ReadsHandheld(bool sticks) const {
     return !sticks || handheld_controller->IsConnected();
 }
 
+Settings::NativeButton::Values ControllerNavigation::EnterButton(Core::HID::NpadStyleIndex type) {
+    using Core::HID::NpadStyleIndex;
+    if (type == NpadStyleIndex::JoyconLeft) {
+        return Settings::NativeButton::DDown;
+    }
+    if (type == NpadStyleIndex::JoyconRight) {
+        return Settings::NativeButton::X;
+    }
+    if (type == NpadStyleIndex::Fullkey || type == NpadStyleIndex::JoyconDual ||
+        type == NpadStyleIndex::Handheld || type == NpadStyleIndex::GameCube) {
+        return Settings::NativeButton::A;
+    }
+    return Settings::NativeButton::NumButtons;
+}
+
+void ControllerNavigation::Send(Qt::Key key, int input, int records) {
+    emit TriggerKeyboardEvent(key);
+    emit TriggerKeyboardEventFrom(key, input, records);
+}
+
 void ControllerNavigation::TriggerButton(Settings::NativeButton::Values native_button,
                                          Qt::Key key) {
     if (button_values[native_button].value && !button_values[native_button].locked) {
-        emit TriggerKeyboardEvent(key);
+        Send(key, native_button, button_records[native_button]);
     }
 }
 
@@ -86,6 +106,8 @@ void ControllerNavigation::ControllerUpdateButton() {
     for (std::size_t i = 0; i < player1_buttons.size(); ++i) {
         const bool button =
             (player1 && player1_buttons[i].value) || (handheld && handheld_buttons[i].value);
+        button_records[i] = (player1 && player1_buttons[i].value ? 1 : 0) |
+                            (handheld && handheld_buttons[i].value ? 2 : 0);
         // Trigger only once
         button_values[i].locked = button == button_values[i].value;
         button_values[i].value = button;
@@ -150,6 +172,14 @@ void ControllerNavigation::ControllerUpdateStick() {
     if (!update) {
         return;
     }
+    const auto moved = [](const Common::Input::StickStatus& stick) {
+        return stick.left || stick.right || stick.up || stick.down;
+    };
+    const int records = (player1 && moved(player1_sticks[navigating]) ? 1 : 0) |
+                        (handheld && moved(handheld_sticks[navigating]) ? 2 : 0);
+    const auto send = [&](Qt::Key key) {
+        Send(key, static_cast<int>(Settings::NativeButton::NumButtons + navigating), records);
+    };
 
     switch (controller_type) {
     case Core::HID::NpadStyleIndex::Fullkey:
@@ -157,55 +187,55 @@ void ControllerNavigation::ControllerUpdateStick() {
     case Core::HID::NpadStyleIndex::Handheld:
     case Core::HID::NpadStyleIndex::GameCube:
         if (stick_values[Settings::NativeAnalog::LStick].down) {
-            emit TriggerKeyboardEvent(Qt::Key_Down);
+            send(Qt::Key_Down);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].left) {
-            emit TriggerKeyboardEvent(Qt::Key_Left);
+            send(Qt::Key_Left);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].right) {
-            emit TriggerKeyboardEvent(Qt::Key_Right);
+            send(Qt::Key_Right);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].up) {
-            emit TriggerKeyboardEvent(Qt::Key_Up);
+            send(Qt::Key_Up);
             return;
         }
         break;
     case Core::HID::NpadStyleIndex::JoyconLeft:
         if (stick_values[Settings::NativeAnalog::LStick].left) {
-            emit TriggerKeyboardEvent(Qt::Key_Down);
+            send(Qt::Key_Down);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].up) {
-            emit TriggerKeyboardEvent(Qt::Key_Left);
+            send(Qt::Key_Left);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].down) {
-            emit TriggerKeyboardEvent(Qt::Key_Right);
+            send(Qt::Key_Right);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].right) {
-            emit TriggerKeyboardEvent(Qt::Key_Up);
+            send(Qt::Key_Up);
             return;
         }
         break;
     case Core::HID::NpadStyleIndex::JoyconRight:
         if (stick_values[Settings::NativeAnalog::RStick].right) {
-            emit TriggerKeyboardEvent(Qt::Key_Down);
+            send(Qt::Key_Down);
             return;
         }
         if (stick_values[Settings::NativeAnalog::RStick].down) {
-            emit TriggerKeyboardEvent(Qt::Key_Left);
+            send(Qt::Key_Left);
             return;
         }
         if (stick_values[Settings::NativeAnalog::RStick].up) {
-            emit TriggerKeyboardEvent(Qt::Key_Right);
+            send(Qt::Key_Right);
             return;
         }
         if (stick_values[Settings::NativeAnalog::RStick].left) {
-            emit TriggerKeyboardEvent(Qt::Key_Up);
+            send(Qt::Key_Up);
             return;
         }
         break;

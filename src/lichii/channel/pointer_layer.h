@@ -66,6 +66,10 @@ public:
     int KeyPlayer() const {
         return key_player;
     }
+    // Whether a key the controller navigation made (ControllerNavigation::
+    // TriggerKeyboardEventFrom) acts for player 1: not when every record it came from read it
+    // through a binding of a controller another player owns, which acts for that player instead.
+    static bool NavigationKeyOwned(int input, int records);
 
 signals:
     void ActiveChanged(bool active);

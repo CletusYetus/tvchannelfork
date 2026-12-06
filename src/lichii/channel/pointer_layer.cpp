@@ -375,6 +375,22 @@ bool OwnsItsController(const std::array<Settings::PlayerInput, 10>& players,
 
 } // namespace
 
+bool PointerLayer::NavigationKeyOwned(int input, int records) {
+    constexpr int buttons = Settings::NativeButton::NumButtons;
+    if (records == 0 || input < 0 || input >= buttons + Settings::NativeAnalog::NumAnalogs) {
+        return true;
+    }
+    const auto& players = Settings::values.players.GetValue();
+    const auto own = [&](std::size_t record) {
+        const auto& player = players[record];
+        const std::string& binding =
+            input < buttons ? player.buttons[static_cast<std::size_t>(input)]
+                            : player.analogs[static_cast<std::size_t>(input - buttons)];
+        return !Players::ReadsOthersPad(players, 0, binding, Settings::NativeButton::A);
+    };
+    return ((records & 1) != 0 && own(0)) || ((records & 2) != 0 && own(HandheldIndex));
+}
+
 void PointerLayer::Poll() {
     if (!running) {
         return;
@@ -433,20 +449,45 @@ void PointerLayer::Poll() {
         // new presses.
         in.source = "player:" + std::to_string(feed) + ':' +
                     settings_players[feed].buttons[Settings::NativeButton::A];
-        in.buttons = static_cast<u64>(controller->GetNpadButtons().raw);
+        // A binding that reads a controller another player owns is that player's
+        // (Players::PadOwner): it acts for this one on no route, here or through the controller
+        // navigation. Only what is pressed or moved is looked at, as this runs every poll.
+        const auto others = [&](const std::string& binding) {
+            return Players::ReadsOthersPad(settings_players, i, binding, Settings::NativeButton::A);
+        };
+        u64 buttons = static_cast<u64>(controller->GetNpadButtons().raw);
+        // The native buttons A to DDown are the npad bits of the same number.
+        for (std::size_t b = 0; b <= Settings::NativeButton::DDown; ++b) {
+            if (((buttons >> b) & 1) != 0 && others(record.buttons[b])) {
+                buttons &= ~(1ULL << b);
+            }
+        }
+        in.buttons = buttons;
         const auto motions = controller->GetMotions();
-        auto gyro = motions[0].gyro;
+        const auto gyro_of = [&](std::size_t motion) {
+            const auto gyro = motions[motion].gyro;
+            return gyro.Length() == 0.0f || others(record.motions[motion]) ? decltype(gyro){}
+                                                                           : gyro;
+        };
+        auto gyro = gyro_of(0);
         if (gyro.Length() == 0.0f) {
-            gyro = motions[1].gyro;
+            gyro = gyro_of(1);
         }
         in.gyro_seen = gyro.Length() > 1e-5f;
         in.yaw = gyro.elems[2];
         in.pitch = gyro.elems[0];
         const auto sticks = controller->GetSticks();
-        in.left_x = static_cast<float>(sticks.left.x) / StickMax;
-        in.left_y = static_cast<float>(sticks.left.y) / StickMax;
-        in.right_x = static_cast<float>(sticks.right.x) / StickMax;
-        in.right_y = static_cast<float>(sticks.right.y) / StickMax;
+        const auto stick_moves = [&](const auto& stick, std::size_t analog) {
+            return (stick.x != 0 || stick.y != 0) && !others(record.analogs[analog]);
+        };
+        if (stick_moves(sticks.left, Settings::NativeAnalog::LStick)) {
+            in.left_x = static_cast<float>(sticks.left.x) / StickMax;
+            in.left_y = static_cast<float>(sticks.left.y) / StickMax;
+        }
+        if (stick_moves(sticks.right, Settings::NativeAnalog::RStick)) {
+            in.right_x = static_cast<float>(sticks.right.x) / StickMax;
+            in.right_y = static_cast<float>(sticks.right.y) / StickMax;
+        }
         // A free pad may join a player on the keyboard alone: not one whose sticks, buttons or
         // motion read a controller too.
         const std::string engine = EngineOf(settings_players[feed]);

@@ -55,6 +55,8 @@ struct Tile {
     QString title;
     QPixmap icon;
     bool has_icon = false;
+    // The suspended game's own tile, for a game the library doesn't list (opened from a file).
+    bool outside_library = false;
 };
 
 // A short TV-style effect on one tile. Every 22 seconds one tile on the page, picked at random,
@@ -97,8 +99,10 @@ public:
     void SetCurrentGame(const QString& path);
     // Orders the tiles again, for example after the order setting changed.
     void Refresh();
-    // The suspended game, shown with a badge and its paused frame; empty path for none.
-    void SetSuspended(const QString& path, const QImage& frame);
+    // The suspended game, shown with a badge and its paused frame; an empty path for none. Its
+    // title, program id and icon make its tile when the library doesn't list it, so it can still
+    // be resumed or closed here.
+    void SetSuspended(const Tile& game, const QImage& frame);
     const QString& SuspendedPath() const {
         return suspended_path;
     }
@@ -182,7 +186,9 @@ private:
     void StopEditing();
     void MoveCarried(int to);
     void SaveOrder();
-    bool PadAHeld() const;
+    // Whether player 1 still holds the button that pressed Enter for the controller navigation
+    // (A, or a single Joy-Con's own button for it), on a connected record that owns it.
+    bool PadEnterHeld() const;
 
     // Rare antics on top of the TV effects: the logo falls and comes back, a tile walks off or
     // falls off its hinge. P starts one at will.
@@ -264,6 +270,7 @@ private:
     QString current_path;
     QString suspended_path;
     QString suspended_key; // PathKey() of suspended_path.
+    Tile suspended_game;   // Its tile when the library doesn't list it.
     QImage suspended_frame;
     QPointer<Banner> banner;
     QPointer<ControllersPage> controllers;
@@ -277,7 +284,7 @@ private:
     QPointF press_pos;
     qint64 drag_page_turn = 0;   // When a tile dragged over an arrow last turned the page.
     QTimer hold_timer;           // A press held this long starts rearranging.
-    QTimer hold_poll;            // Watches the controller's A button during a hold.
+    QTimer hold_poll;            // Watches the controller's Enter button during a hold.
     int hold_tile = -1;
     QString hold_path; // The pressed tile's game: a rebuild may put another in its place.
     HoldSource hold_source = HoldSource::None;

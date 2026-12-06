@@ -303,6 +303,7 @@ add_executable(lichii
     channel/pause_overlay.cpp channel/pause_overlay.h
     channel/pointer_layer.cpp channel/pointer_layer.h
     channel/pointer_math.h
+    channel/restart_args.h
     channel/style_chooser.cpp channel/style_chooser.h
     spotlight/library_header.cpp spotlight/library_header.h
     spotlight/menu.cpp spotlight/menu.h

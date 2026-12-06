@@ -2551,7 +2551,12 @@ void MainWindow::OnPrepareForSleep(bool prepare_sleep) {
             OnPauseGame();
         }
     } else {
-        if (!QtCommon::emu_thread->IsRunning() && auto_paused) {
+        // In Channel, a game Pause When in Background holds starts when Lichii is active again
+        // (OnAppFocusStateChanged), not on waking while another program is in front.
+        const bool background = active_launcher_style == Settings::LauncherStyle::Channel &&
+                                UISettings::values.pause_when_in_background &&
+                                QGuiApplication::applicationState() != Qt::ApplicationActive;
+        if (!QtCommon::emu_thread->IsRunning() && auto_paused && !background) {
             auto_paused = false;
             OnStartGame();
         }
@@ -5741,13 +5746,10 @@ void MainWindow::SetChannelGameState(int state) {
 
 void MainWindow::PollGuideButton() {
     auto& hid = QtCommon::system->HIDCore();
+    // Tracked while another window has the focus too, so a press held across the change of
+    // focus isn't a new one when Lichii has it again; it acts only while Lichii has it.
     const bool focused = isActiveWindow() || (pause_overlay && pause_overlay->isActiveWindow()) ||
                          (render_window && render_window->isActiveWindow());
-    if (!focused) {
-        guide_was_down = false;
-        chord_since = -1;
-        return;
-    }
     bool guide = false;
     bool chord = false;
     constexpr u64 plus = 1ULL << 10;
@@ -5761,14 +5763,20 @@ void MainWindow::PollGuideButton() {
         const u64 buttons = static_cast<u64>(controller->GetNpadButtons().raw);
         chord |= (buttons & plus) && (buttons & minus);
     }
-    if (guide && !guide_was_down) {
+    if (focused && guide && !guide_was_down) {
         OnGuideButton();
     }
     guide_was_down = guide;
 
     // Fallback that works when another program takes the logo button: hold Minus + Plus.
     const qint64 now = SteadyNowMs();
-    if (chord && UISettings::values.pause_menu_chord.GetValue()) {
+    if (chord && UISettings::values.pause_menu_chord.GetValue() && !focused) {
+        // Held while another window has the focus: it counts once let go and held again.
+        if (chord_since < 0) {
+            chord_since = now;
+        }
+        chord_fired = true;
+    } else if (chord && UISettings::values.pause_menu_chord.GetValue()) {
         if (chord_since < 0) {
             chord_since = now;
             chord_fired = false;
@@ -5930,15 +5938,27 @@ void MainWindow::ResumeFromPause() {
 
 void MainWindow::ResumeWhenButtonsReleased() {
     auto& hid = QtCommon::system->HIDCore();
+    // A button that can press Resume (A, a single Joy-Con's own button for Enter, the logo
+    // button) is waited for however long it is held: the game would get that press. Any other
+    // held button (a stick left tilted, say) holds the game back 1.5 s at most.
+    bool pressing = false;
     bool held = false;
     for (std::size_t i = 0; i <= 8; ++i) {
         const auto* controller = hid.GetEmulatedControllerByIndex(i);
         if (controller && controller->IsConnected()) {
-            held |= static_cast<u64>(controller->GetNpadButtons().raw) != 0 ||
-                    controller->GetHomeButtons().home != 0;
+            const u64 buttons = static_cast<u64>(controller->GetNpadButtons().raw);
+            // The native buttons A to DDown are the npad bits of the same number.
+            u64 presses = 1ULL << Settings::NativeButton::A;
+            if (const auto enter =
+                    ControllerNavigation::EnterButton(controller->GetNpadStyleIndex());
+                enter <= Settings::NativeButton::DDown) {
+                presses |= 1ULL << enter;
+            }
+            pressing |= (buttons & presses) != 0 || controller->GetHomeButtons().home != 0;
+            held |= buttons != 0;
         }
     }
-    if (held && SteadyNowMs() - resume_wait_start < 1500) {
+    if (pressing || (held && SteadyNowMs() - resume_wait_start < 1500)) {
         return;
     }
     resume_timer.stop();
@@ -5980,7 +6000,22 @@ void MainWindow::SuspendToHome() {
     SetChannelGameState(static_cast<int>(Channel::GameState::State::Suspended));
     render_window->hide();
     SetHomeInlineEmulation(false);
-    channel_home->SetSuspended(current_game_path, paused_frame);
+    // Its title, program id and icon make its tile if the library doesn't list it (a game opened
+    // from a file): the banner is where a suspended game is resumed or closed.
+    Channel::Tile game;
+    game.path = current_game_path;
+    game.program_id = QtCommon::system->GetApplicationProcessProgramID();
+    game.title = current_game_title;
+    if (auto image = QtCommon::Game::ReadCustomArtwork(game.program_id); !image.empty()) {
+        game.icon.loadFromData(image.data(), static_cast<uint>(image.size()));
+    }
+    std::vector<u8> image;
+    if (game.icon.isNull() &&
+        QtCommon::system->GetAppLoader().ReadIcon(image) == Loader::ResultStatus::Success) {
+        game.icon.loadFromData(image.data(), static_cast<uint>(image.size()));
+    }
+    game.has_icon = !game.icon.isNull();
+    channel_home->SetSuspended(game, paused_frame);
     activateWindow();
     channel_home->setFocus(Qt::OtherFocusReason);
     UpdatePointerState();
@@ -7873,7 +7908,8 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
 
 void MainWindow::WriteNupMetadata(const std::string& game_path, FileSys::Nup::MetadataEdit edit,
                                   const QString& title, const QPixmap& icon,
-                                  std::function<void()> on_success) {
+                                  std::function<void()> on_success,
+                                  std::function<void()> on_unchanged) {
     if (!edit.title_name && !edit.icon && !edit.display_version && !edit.publisher &&
         !edit.localized_titles) {
         return;
@@ -7897,14 +7933,15 @@ void MainWindow::WriteNupMetadata(const std::string& game_path, FileSys::Nup::Me
         QtCommon::provider->ClearAllEntries();
     }
     StartNupJob(game_path, tr("Saving into the NUP"), title, icon,
-                [this, archive, edit, on_success = std::move(on_success)](
+                [this, archive, edit, on_success = std::move(on_success),
+                 on_unchanged = std::move(on_unchanged)](
                     const NupJobProgress& report,
                     const std::atomic_bool* cancel) -> std::function<void()> {
                     std::string error;
                     const auto result = FileSys::Nup::EditNupMetadata(
                         archive, edit, &error, cancel,
                         [&](const FileSys::Nup::PackProgress& p) { report({}, p); });
-                    return [this, result, error, on_success, archive] {
+                    return [this, result, error, on_success, on_unchanged, archive] {
                         SCOPE_EXIT {
                             if (!close_pending) {
                                 game_list->SetScanEnabled(true);
@@ -7923,6 +7960,12 @@ void MainWindow::WriteNupMetadata(const std::string& game_path, FileSys::Nup::Me
                                    "on every PC that opens it."), ArchiveTone::Success);
                             break;
                         case FileSys::Nup::EditResult::NoChange:
+                            // The NUP already holds these details: nothing was written, but
+                            // what goes with them may still be new (a moving icon).
+                            if (on_unchanged) {
+                                on_unchanged();
+                            }
+                            break;
                         case FileSys::Nup::EditResult::Cancelled:
                             break;
                         case FileSys::Nup::EditResult::InvalidSource:
@@ -7953,16 +7996,21 @@ void MainWindow::WriteArchiveFromSettings(u64 title_id, const std::string& game_
             } else if (CanRewriteArchive(game_path, tr("Edit title and icon"))) {
                 FileSys::Nup::MetadataEdit write;
                 write.icon = std::vector<u8>(icon->begin(), icon->end());
-                WriteNupMetadata(game_path, std::move(write), GameTitleName(game_path), shown,
-                                 [this, title_id, moving_icon] {
-                                     if (moving_icon && !SetMovingIcon(title_id, *moving_icon)) {
-                                         ArchiveNotice(this, tr("Edit title and icon"),
-                                                       MovingIconLost(), ArchiveTone::Warning);
-                                     }
-                                     if (QtCommon::Game::RemoveCustomArtwork(title_id)) {
-                                         game_list->OnCustomArtworkChanged(title_id);
-                                     }
-                                 });
+                const auto store_moving_icon = [this, title_id, moving_icon] {
+                    if (moving_icon && !SetMovingIcon(title_id, *moving_icon)) {
+                        ArchiveNotice(this, tr("Edit title and icon"), MovingIconLost(),
+                                      ArchiveTone::Warning);
+                    }
+                };
+                WriteNupMetadata(
+                    game_path, std::move(write), GameTitleName(game_path), shown,
+                    [this, title_id, store_moving_icon] {
+                        store_moving_icon();
+                        if (QtCommon::Game::RemoveCustomArtwork(title_id)) {
+                            game_list->OnCustomArtworkChanged(title_id);
+                        }
+                    },
+                    store_moving_icon);
             }
         }
 #ifdef LICHII_NX_TOOLS

@@ -54,6 +54,7 @@
 #include "lichii/channel/order.h"
 #include "lichii/channel/path_case.h"
 #include "lichii/channel/players.h"
+#include "lichii/channel/pointer_layer.h"
 #include "lichii/channel/sounds.h"
 #include "lichii/channel/users_page.h"
 #include "lichii/game/artwork_image.h"
@@ -495,7 +496,7 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
         const QString path = hold_path;
         const HoldSource source = hold_source;
         CancelHold();
-        if (!HeldTileStill(tile, path) || (source == HoldSource::Pad && !PadAHeld())) {
+        if (!HeldTileStill(tile, path) || (source == HoldSource::Pad && !PadEnterHeld())) {
             return;
         }
         // The held tile is the one picked up, wherever another pointer moved the focus.
@@ -508,7 +509,7 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     });
     hold_poll.setInterval(30);
     connect(&hold_poll, &QTimer::timeout, this, [this] {
-        if (hold_source == HoldSource::Pad && !PadAHeld()) {
+        if (hold_source == HoldSource::Pad && !PadEnterHeld()) {
             HoldReleased();
         }
     });
@@ -558,7 +559,13 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
 
     // Queued: the controller reports presses while holding its own lock, and acting on one
     // (reconnecting players, opening settings, starting a game) takes that lock again.
-    connect(navigation, &ControllerNavigation::TriggerKeyboardEvent, this, [this](Qt::Key key) {
+    // A key from a controller another player owns acts for that player, through the pointer
+    // layer (see PointerLayer::Poll): one press never acts twice.
+    const auto from = &ControllerNavigation::TriggerKeyboardEventFrom;
+    connect(navigation, from, this, [this](Qt::Key key, int input, int records) {
+        if (!PointerLayer::NavigationKeyOwned(input, records)) {
+            return;
+        }
         if (!isVisible() || (input_allowed && !input_allowed())) {
             return;
         }
@@ -648,6 +655,20 @@ void Home::Rebuild() {
     QList<Tile> found;
     QSet<QString> seen;
     CollectGames(games->GetModel()->invisibleRootItem(), found, seen);
+    // A suspended game the library doesn't list (opened from a file) gets a tile of its own, the
+    // first as the game being played: its banner is where it is resumed or closed.
+    if (!suspended_key.isEmpty() &&
+        std::none_of(found.cbegin(), found.cend(),
+                     [this](const Tile& tile) { return IsSuspendedTile(tile); })) {
+        Tile own = suspended_game;
+        own.path = suspended_path;
+        if (own.title.trimmed().isEmpty()) {
+            own.title = QFileInfo(suspended_path).completeBaseName();
+        }
+        own.has_icon = !own.icon.isNull();
+        own.outside_library = true;
+        found.append(own);
+    }
 
     std::vector<QString> paths;
     paths.reserve(static_cast<std::size_t>(found.size()));
@@ -734,10 +755,22 @@ void Home::Rebuild() {
     update();
 }
 
-void Home::SetSuspended(const QString& path, const QImage& frame) {
-    suspended_path = path;
-    suspended_key = path.isEmpty() ? QString{} : PathKey(path);
+void Home::SetSuspended(const Tile& game, const QImage& frame) {
+    const auto own_tile = [](const Tile& tile) { return tile.outside_library; };
+    const bool had_own = std::any_of(tiles.cbegin(), tiles.cend(), own_tile);
+    suspended_path = game.path;
+    suspended_key = game.path.isEmpty() ? QString{} : PathKey(game.path);
+    suspended_game = game;
     suspended_frame = frame;
+    // A game the library doesn't list gets its own tile while suspended, and loses it after.
+    const bool needs_own = !suspended_key.isEmpty() &&
+                           std::none_of(tiles.cbegin(), tiles.cend(), [this](const Tile& tile) {
+                               return !tile.outside_library && IsSuspendedTile(tile);
+                           });
+    if (had_own || needs_own) {
+        Rebuild();
+        return;
+    }
     update();
 }
 
@@ -1257,6 +1290,11 @@ void Home::OpenBanner(int index) {
     CloseBanner();
     const Tile& tile = tiles[index];
     const bool suspended = IsSuspendedTile(tile);
+    // The library's requests may have pushed this game's art out of the cache: asked for again,
+    // it is read back from disk (or looked up) and the banner repaints when it is ready.
+    if (tile.program_id != 0) {
+        Spotlight::HeroArt::Instance().Request(tile.program_id, tile.title);
+    }
     const u64 seconds = tile.program_id ? playtime.GetPlayTime(tile.program_id) : 0;
     const QString played =
         seconds ? tr("Played %1")
@@ -1821,23 +1859,31 @@ void Home::HoldReleased() {
     }
 }
 
-bool Home::PadAHeld() const {
-    // Player 1's A as the controller navigation reads it: from a connected record only. A pad
-    // left mapped to a released record may be another player's now.
+bool Home::PadEnterHeld() const {
+    // Player 1's Enter as the controller navigation reads it: from a connected record only (a
+    // pad left mapped to a released record may be another player's now), with the button it
+    // maps to Enter for the controller's type (X on a right Joy-Con, DDown on a left one), and
+    // not through a binding of a controller another player owns.
     const auto& players = Settings::values.players.GetValue();
-    for (const auto& [id, record] :
-         {std::pair{Core::HID::NpadIdType::Player1, std::size_t{0}},
-          std::pair{Core::HID::NpadIdType::Handheld, Players::HandheldIndex}}) {
-        if (!players[record].connected) {
-            continue;
-        }
-        if (const auto* controller = hid_core.GetEmulatedController(id);
-            controller != nullptr &&
-            controller->GetButtonsValues()[Settings::NativeButton::A].value) {
-            return true;
-        }
+    const auto* one = hid_core.GetEmulatedController(Core::HID::NpadIdType::Player1);
+    const auto* handheld = hid_core.GetEmulatedController(Core::HID::NpadIdType::Handheld);
+    if (one == nullptr || handheld == nullptr) {
+        return false;
     }
-    return false;
+    // Player 1 playing on the handheld presses as the handheld does.
+    const bool reads_one = players[0].connected;
+    const bool reads_handheld = players[Players::HandheldIndex].connected;
+    const auto button = ControllerNavigation::EnterButton(
+        (reads_one || !reads_handheld ? one : handheld)->GetNpadStyleIndex());
+    if (button >= Settings::NativeButton::NumButtons) {
+        return false;
+    }
+    const auto held = [&](const Core::HID::EmulatedController& controller, std::size_t record) {
+        return players[record].connected && controller.GetButtonsValues()[button].value &&
+               !Players::ReadsOthersPad(players, 0, players[record].buttons[button],
+                                        Settings::NativeButton::A);
+    };
+    return held(*one, 0) || held(*handheld, Players::HandheldIndex);
 }
 
 void Home::StartEditing() {
@@ -1900,6 +1946,10 @@ void Home::SaveOrder() {
     QStringList order;
     order.reserve(tiles.size());
     for (const auto& tile : tiles) {
+        // A suspended game's own tile goes with the game: the library doesn't list it.
+        if (tile.outside_library) {
+            continue;
+        }
         order.push_back(IsBlank(tile) ? QString(BlankPrefix) : PathKey(tile.path));
     }
     while (!order.isEmpty() && order.back() == BlankPrefix) {
@@ -2290,8 +2340,11 @@ void Home::CheckPlayerOne() {
     // something else is the player's own and stays.
     const bool unbound = engine.empty() && !Players::HasBindings(one);
     const bool empty = !one.connected || unbound || (pad_missing && (first || own_choice));
+    // A keyboard player 1 takes a free pad only on the keyboard alone: a mapping that reads a
+    // controller too (A on a key, a stick on a pad) is the player's own and stays.
+    const bool keyboard_only = engine == "keyboard" && !Players::ReadsController(one);
     bool assigned = false;
-    if (empty || engine == "keyboard") {
+    if (empty || keyboard_only) {
         if (free_pad != nullptr) {
             assigned = ControllersPage::MapPad(0, free_pad->Serialize(), input_subsystem);
         } else if (empty) {

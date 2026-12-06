@@ -227,6 +227,49 @@ bool SharesController(const Player& player, const Player& other) {
            std::any_of(player.motions.begin(), player.motions.end(), shared);
 }
 
+// The player a game controller (its guid and port) acts for: the first connected record, in
+// OwnerOf's order, whose A reads it, else the first with another binding that reads it. -1 when
+// no connected record reads it. `a` is A's index in `buttons`.
+template <typename Player, std::size_t N>
+int PadOwner(const std::array<Player, N>& players, std::string_view guid, std::string_view port,
+             std::size_t a) {
+    const int by_a = OwnerOf(players, [&](const Player& player) {
+        const std::string& binding = player.buttons[a];
+        return IsPadBinding(binding) && HasParam(binding, "guid", guid) &&
+               HasParam(binding, "port", port);
+    });
+    if (by_a >= 0) {
+        return by_a;
+    }
+    return OwnerOf(players,
+                   [&](const Player& player) { return UsesController(player, guid, {}, port); });
+}
+
+// Whether a binding of player `player`'s record reads a game controller that acts for another
+// player (PadOwner): what it reads is that player's, so it acts for this one on no route. Of a
+// stick made from buttons only the directions count: its modifier moves nothing by itself.
+template <typename Player, std::size_t N>
+bool ReadsOthersPad(const std::array<Player, N>& players, int player, std::string_view binding,
+                    std::size_t a) {
+    const auto others = [&](std::string_view input) {
+        if (!IsPadBinding(input)) {
+            return false;
+        }
+        const int owner =
+            PadOwner(players, ParamValue(input, "guid"), ParamValue(input, "port"), a);
+        return owner >= 0 && owner != player;
+    };
+    if (!HasParam(binding, "engine", "analog_from_button")) {
+        return others(binding);
+    }
+    for (const std::string_view part : {"up", "down", "left", "right"}) {
+        if (others(Unescape(ParamValue(binding, part)))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Which list of a player record a binding is in.
 enum class BindingKind { Button, Analog, Motion };
 

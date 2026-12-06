@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <array>
+#include <cstddef>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -111,6 +112,11 @@ TEST_CASE("Any binding names the controllers a record reads", "[channel][players
     REQUIRE(UsesController(pair, "left", "", "0"));
     REQUIRE(UsesController(pair, "right", "left", "0")); // the pair as one device
     REQUIRE_FALSE(UsesController(pair, "left", "", "1")); // another pair's left Joy-Con
+    // A record with the second Joy-Con of the pair alone: found through guid2 only.
+    const Record left_only{
+        {"", "", ""}, {"engine:sdl,port:0,guid:left,axis_x:0,axis_y:1", ""}, {""}};
+    REQUIRE(UsesController(left_only, "right", "left", "0"));
+    REQUIRE_FALSE(UsesController(left_only, "right", "", "0"));
     // Keys with motion from a pad: the pad counts.
     const Record motion{{"engine:keyboard,code:67", "", ""},
                         {"", ""},
@@ -234,6 +240,22 @@ TEST_CASE("Records that read the same controller through any binding share it",
             "down:engine$0keyboard$1code$083,modifier:engine$0keyboard$1code$016,"
             "modifier_scale:0.5");
     REQUIRE_FALSE(Channel::Players::SharesController(mixed_stick, pad_x));
+
+    // Only the modifier on the held pad: the pad is read and shared, and only the modifier takes
+    // the default key. The directions and the stick's own settings stay.
+    const std::string modifier_stick =
+        "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+        "down:engine$0keyboard$1code$083,modifier:engine$0sdl$1port$00$1guid$0x$1button$04,"
+        "modifier_scale:0.5";
+    Record modifier_only{{"", "", ""}, {modifier_stick, ""}, {""}};
+    REQUIRE(Channel::Players::ReadsController(modifier_only));
+    REQUIRE(Channel::Players::SharesController(modifier_only, pad_x));
+    Channel::Players::ReplaceShared(modifier_only, pad_x, key_sticks);
+    REQUIRE(modifier_only.analogs[0] ==
+            "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+            "down:engine$0keyboard$1code$083,modifier:engine$0keyboard$1code$0304,"
+            "modifier_scale:0.5");
+    REQUIRE_FALSE(Channel::Players::SharesController(modifier_only, pad_x));
     REQUIRE(Channel::Players::WithParam("engine:x,a:1", "b", "2") == "engine:x,a:1,b:2");
     REQUIRE(Channel::Players::WithParam("engine:x,a:1,b:3", "a", "2") == "engine:x,a:2,b:3");
     REQUIRE(Channel::Players::WithParam("engine:x,a:1,b:3", "a", "") == "engine:x,b:3");
@@ -244,6 +266,52 @@ TEST_CASE("Records that read the same controller through any binding share it",
     Channel::Players::ReplaceShared(cleared, pad_x,
                                     [](BindingKind, std::size_t) { return std::string{}; });
     REQUIRE_FALSE(Channel::Players::HasBindings(cleared));
+}
+
+TEST_CASE("A pad binding acts for the pad's owner only", "[channel][players]") {
+    using Channel::Players::PadOwner;
+    using Channel::Players::ReadsOthersPad;
+    struct Record {
+        std::array<std::string, 16> buttons;
+        std::array<std::string, 2> analogs;
+        std::array<std::string, 2> motions;
+        std::size_t connected = 0; // As wide as the strings' alignment: no padding.
+    };
+    std::array<Record, 10> players{};
+    // Player 1: A on a key and DRight (button 14) on pad X's button 3. Player 2: A on that button.
+    const std::string x3 = "engine:sdl,port:0,guid:x,button:3";
+    players[0].connected = 1;
+    players[0].buttons[0] = "engine:keyboard,code:65";
+    players[0].buttons[14] = x3;
+    players[1].connected = 1;
+    players[1].buttons[0] = x3;
+    // A record whose A reads a pad owns it, ahead of an earlier player's other bindings.
+    REQUIRE(PadOwner(players, "x", "0", 0) == 1);
+    REQUIRE(ReadsOthersPad(players, 0, players[0].buttons[14], 0));
+    REQUIRE_FALSE(ReadsOthersPad(players, 1, players[1].buttons[0], 0));
+    REQUIRE_FALSE(ReadsOthersPad(players, 0, players[0].buttons[0], 0)); // a key
+    REQUIRE(PadOwner(players, "y", "0", 0) == -1); // no connected record reads pad Y
+    // The same model on another port is another pad.
+    REQUIRE_FALSE(ReadsOthersPad(players, 0, "engine:sdl,port:1,guid:x,button:3", 0));
+    // A stick made from buttons: a direction on another player's pad counts, the modifier
+    // alone moves nothing.
+    REQUIRE(ReadsOthersPad(players, 0,
+                           "engine:analog_from_button,up:engine$0sdl$1port$00$1guid$0x$1button$03,"
+                           "down:engine$0keyboard$1code$083",
+                           0));
+    REQUIRE_FALSE(ReadsOthersPad(players, 0,
+                                 "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                                 "modifier:engine$0sdl$1port$00$1guid$0x$1button$03",
+                                 0));
+    // Player 2 released: player 1's binding is the only one reading pad X, which is its own.
+    players[1].connected = 0;
+    REQUIRE(PadOwner(players, "x", "0", 0) == 0);
+    REQUIRE_FALSE(ReadsOthersPad(players, 0, players[0].buttons[14], 0));
+    // Player 1 playing on the handheld is still player 1.
+    players[0].connected = 0;
+    players[8].connected = 1;
+    players[8].buttons[0] = "engine:sdl,port:0,guid:h,button:0";
+    REQUIRE(PadOwner(players, "h", "0", 0) == 0);
 }
 
 TEST_CASE("Disconnect and first free slot", "[channel][players]") {
