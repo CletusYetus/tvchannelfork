@@ -449,6 +449,7 @@ private slots:
     bool UsingExclusiveFullscreen();
     void ShowFullscreen();
     void HideFullscreen();
+    void RestoreWindowAfterReset();
     void ToggleWindowMode();
     void ResetWindowSize(u32 width, u32 height);
     void ResetWindowSize720();
@@ -694,8 +695,9 @@ private:
     // Settings is open over a suspended game and shows the player's own Mute in the setting itself
     // (see OnConfigure()).
     bool mute_exposed = false;
-    // Reset to Defaults ran while a game was suspended: the game keeps its window, and the Single
-    // Window Mode read then is applied once it closes (see RestoreUIState()).
+    // Reset to Defaults ran while a game was suspended: the game keeps its window, and the window
+    // size, Single Window Mode and fullscreen read then are applied once it closes (see
+    // RestoreUIState()).
     bool window_mode_pending = false;
     Settings::LauncherStyle active_launcher_style{Settings::LauncherStyle::Spotlight};
     // A home screen chosen while the window is open that needs the other window (Basic's old

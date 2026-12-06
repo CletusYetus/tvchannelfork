@@ -49,8 +49,11 @@ bool WriteFile(const QString& path, const auto& write) {
 
 // The user's own banner has its own file, so a lookup finishing later never replaces it.
 constexpr std::string_view CustomExtension = "custom.jpg";
+// A banner found online is written here first, and becomes the banner (`jpg`) on the thread that
+// counts picks and removals, once its lookup is known to be current (see HeroArt::Finish()).
+constexpr std::string_view FoundExtension = "found.jpg";
 
-QImage Store(u64 program_id, QImage image, bool* written = nullptr, bool custom = false) {
+QImage Store(u64 program_id, QImage image, bool* written, std::string_view extension) {
     if (written != nullptr) {
         *written = false;
     }
@@ -61,7 +64,7 @@ QImage Store(u64 program_id, QImage image, bool* written = nullptr, bool custom 
         image = image.scaled(MaxSide, MaxSide, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
     image = image.convertToFormat(QImage::Format_RGB32);
-    const bool ok = WriteFile(ArtPath(program_id, custom ? CustomExtension : "jpg"),
+    const bool ok = WriteFile(ArtPath(program_id, extension),
                               [&image](QSaveFile& file) { return image.save(&file, "JPG", 90); });
     if (!ok) {
         LOG_WARNING(Frontend, "Cannot save the hero art of {:016X}", program_id);
@@ -98,6 +101,8 @@ DiskResult LoadOrLookUp(u64 program_id, const QString& title, const std::string&
     if (!out.image.isNull()) {
         return out;
     }
+    // One left by a lookup that Lichii closed before it finished.
+    QFile::remove(ArtPath(program_id, FoundExtension));
     if (QFile marker(ArtPath(program_id, "none")); marker.open(QIODevice::ReadOnly)) {
         out.searched = QString::fromUtf8(marker.read(256)).split(u',', Qt::SkipEmptyParts);
     }
@@ -106,7 +111,7 @@ DiskResult LoadOrLookUp(u64 program_id, const QString& title, const std::string&
         auto result = LookUpSteamGridDbArtwork(title.toStdString(), steamgriddb_key, cancel,
                                                (program_id >> 56) == 0x04, SteamGridDbArt::Hero);
         if (result.status == ArtworkLookupStatus::Found) {
-            out.image = Store(program_id, std::move(result.image), &out.stored);
+            out.image = Store(program_id, std::move(result.image), &out.stored, FoundExtension);
             return out;
         }
         if (result.status == ArtworkLookupStatus::NotFound) {
@@ -163,7 +168,7 @@ bool HeroArt::SetCustom(u64 program_id, const QImage& image) {
         return false;
     }
     bool written = false;
-    const QImage stored = Store(program_id, image, &written, true);
+    const QImage stored = Store(program_id, image, &written, CustomExtension);
     if (stored.isNull() || !written) {
         return false;
     }
@@ -296,7 +301,7 @@ void HeroArt::SearchIiDB(const Lookup& lookup, QStringList searched, bool failed
                                                        id,
                                                        ArtworkImage::Decode(bytes,
                                                                             {MaxSide, MaxSide}),
-                                                       &saved.stored);
+                                                       &saved.stored, FoundExtension);
                                                    return saved;
                                                }));
                                        });
@@ -311,10 +316,10 @@ void HeroArt::Finish(const Lookup& lookup, const QImage& image, const QStringLis
     if (lookup.generation != generations.value(lookup.program_id)) {
         // The user picked or removed a banner while this was looked up, so what it read may be
         // gone. A picked banner is in the cache already; otherwise the game is looked up again.
-        // What this lookup saved may have landed after the removal: it goes too, so the next
-        // lookup doesn't read it back. Lookups run one at a time, so no other one wrote it.
+        // What this lookup found never becomes the banner. Lookups run one at a time, so no other
+        // one wrote it.
         if (stored) {
-            QFile::remove(ArtPath(lookup.program_id, "jpg"));
+            QFile::remove(ArtPath(lookup.program_id, FoundExtension));
         }
         if (images.contains(lookup.program_id)) {
             pending.remove(lookup.program_id);
@@ -325,6 +330,13 @@ void HeroArt::Finish(const Lookup& lookup, const QImage& image, const QStringLis
         return;
     }
     pending.remove(lookup.program_id);
+    if (stored) {
+        const QString banner = ArtPath(lookup.program_id, "jpg");
+        QFile::remove(banner);
+        if (!QFile::rename(ArtPath(lookup.program_id, FoundExtension), banner)) {
+            LOG_WARNING(Frontend, "Cannot save the hero art of {:016X}", lookup.program_id);
+        }
+    }
     // A picked banner read from its file is shown like any other; one that can't be decoded
     // doesn't hold back the fallback found instead.
     if (images.contains(lookup.program_id)) {

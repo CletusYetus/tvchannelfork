@@ -2079,28 +2079,32 @@ bool MainWindow::nativeEvent(const QByteArray& event_type, void* message, qintpt
 
 void MainWindow::RestoreUIState() {
     setWindowFlag(Qt::FramelessWindowHint, Spotlight::QtFramelessMainWindow());
-    restoreGeometry(UISettings::values.geometry);
-    // Work-around because the games list isn't supposed to be full screen
-    if (isFullScreen()) {
-        showNormal();
+    // A suspended game keeps the window it is in, with its size, mode and fullscreen: the ones
+    // read here are applied once it closes (see RestoreWindowAfterReset()).
+    const bool keep_window = game_suspended;
+    if (!keep_window) {
+        restoreGeometry(UISettings::values.geometry);
+        // Work-around because the games list isn't supposed to be full screen
+        if (isFullScreen()) {
+            showNormal();
+        }
     }
     restoreState(UISettings::values.state);
-    render_window->setWindowFlags(render_window->windowFlags() & ~Qt::FramelessWindowHint);
-    render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
+    if (!keep_window) {
+        render_window->setWindowFlags(render_window->windowFlags() & ~Qt::FramelessWindowHint);
+        render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
+    }
 
     game_list->LoadInterfaceLayout();
 
-    if (game_suspended) {
-        // A suspended game keeps the window it is in (see SetChannelGameState()): this mode is
-        // applied once it closes.
+    if (keep_window) {
         window_mode_pending = true;
     } else {
         ui->action_Single_Window_Mode->setChecked(
             UISettings::values.single_window_mode.GetValue());
         ToggleWindowMode();
+        ui->action_Fullscreen->setChecked(UISettings::values.fullscreen.GetValue());
     }
-
-    ui->action_Fullscreen->setChecked(UISettings::values.fullscreen.GetValue());
     ui->action_Preserve_Window_Size->setChecked(UISettings::values.preserve_window_size.GetValue());
 
     ui->action_Enable_Overlay_Applet->setChecked(Settings::values.enable_overlay.GetValue());
@@ -5208,6 +5212,20 @@ void MainWindow::HideFullscreen() {
     OnToggleStatusBar();
 }
 
+void MainWindow::RestoreWindowAfterReset() {
+    // Reset to Defaults ran while the game was suspended (see RestoreUIState()). The game has
+    // left its fullscreen on the way out (OnShutdownBegin()).
+    restoreGeometry(UISettings::values.geometry);
+    if (isFullScreen()) {
+        showNormal();
+    }
+    render_window->setWindowFlags(render_window->windowFlags() & ~Qt::FramelessWindowHint);
+    render_window->restoreGeometry(UISettings::values.renderwindow_geometry);
+    ui->action_Single_Window_Mode->setChecked(UISettings::values.single_window_mode.GetValue());
+    ToggleWindowMode();
+    ui->action_Fullscreen->setChecked(UISettings::values.fullscreen.GetValue());
+}
+
 void MainWindow::ToggleWindowMode() {
     window_mode_pending = false;
     if (ui->action_Single_Window_Mode->isChecked()) {
@@ -5709,10 +5727,7 @@ void MainWindow::SetChannelGameState(int state) {
             channel_home->SetCurrentGame({});
         }
         if (window_mode_pending) {
-            // Reset to Defaults ran while the game was suspended (see RestoreUIState()).
-            ui->action_Single_Window_Mode->setChecked(
-                UISettings::values.single_window_mode.GetValue());
-            ToggleWindowMode();
+            RestoreWindowAfterReset();
         }
         // A home screen change made while the game was open applies now.
         QTimer::singleShot(0, this, [this] {
@@ -8784,15 +8799,17 @@ void MainWindow::UpdateStatusButtons() {
 
 // TODO(crueter): Use this for game list stuff
 void MainWindow::UpdateUISettings() {
-    if (!ui->action_Fullscreen->isChecked()) {
+    // While a Reset to Defaults waits for the suspended game to close, the window still shows
+    // the game's: the values it read stay.
+    if (!ui->action_Fullscreen->isChecked() && !window_mode_pending) {
         UISettings::values.geometry = saveGeometry();
         UISettings::values.renderwindow_geometry = render_window->saveGeometry();
     }
     UISettings::values.state = saveState();
     if (!window_mode_pending) {
         UISettings::values.single_window_mode = ui->action_Single_Window_Mode->isChecked();
+        UISettings::values.fullscreen = ui->action_Fullscreen->isChecked();
     }
-    UISettings::values.fullscreen = ui->action_Fullscreen->isChecked();
     UISettings::values.show_status_bar = ui->action_Show_Status_Bar->isChecked();
     UISettings::values.show_perf_overlay = ui->action_Show_Performance_Overlay->isChecked();
 

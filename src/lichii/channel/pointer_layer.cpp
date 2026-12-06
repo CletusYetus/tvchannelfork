@@ -447,8 +447,12 @@ void PointerLayer::Poll() {
         in.left_y = static_cast<float>(sticks.left.y) / StickMax;
         in.right_x = static_cast<float>(sticks.right.x) / StickMax;
         in.right_y = static_cast<float>(sticks.right.y) / StickMax;
+        // A free pad may join a player on the keyboard alone: not one whose sticks, buttons or
+        // motion read a controller too.
         const std::string engine = EngineOf(settings_players[feed]);
-        keyboard_only[static_cast<std::size_t>(i)] = engine.empty() || engine == "keyboard";
+        keyboard_only[static_cast<std::size_t>(i)] =
+            (engine.empty() || engine == "keyboard") &&
+            !Players::ReadsController(settings_players[feed]);
     }
 
     // Then every game controller read directly. One a connected record maps (see OwnerOf) lends
