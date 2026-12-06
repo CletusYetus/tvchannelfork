@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -24,26 +23,21 @@ constexpr std::size_t Records = Players::HandheldIndex + 1;
 constexpr std::size_t Sticks = Settings::NativeAnalog::NumAnalogs;
 constexpr int RefreshMs = 250;
 
-// A part of a stick made from buttons, read through an input device of its own. The device's
-// callback shares `pressed`, so a press it is still delivering finds it however they go.
-struct Part {
-    std::shared_ptr<std::atomic<bool>> pressed = std::make_shared<std::atomic<bool>>(false);
-    std::unique_ptr<Common::Input::InputDevice> device;
-};
-
 // A stick that doesn't move for its player as the emulated one does. Of a stick made from buttons,
-// only this player's parts are read, in StickParts' order: another player's are never pressed
-// here. A stick on another player's controller has none, so it never moves.
+// only this player's parts are read, each through an input device of its own, in StickParts'
+// order: another player's are never pressed here. A stick on another player's controller has
+// none, so it never moves.
 struct Stick {
-    std::array<std::unique_ptr<Part>, 5> parts;
+    std::array<std::unique_ptr<Common::Input::InputDevice>, 5> parts;
     double modifier_scale = 0.5;
 };
 
 using Table = std::array<std::array<std::unique_ptr<Stick>, Sticks>, Records>;
 
 struct State {
-    // Guards `table` for Read. Never held while input devices are made or let go: an input engine
-    // calls Read while it holds its own lock, which making or letting go of a device takes.
+    // Guards `table` for Read, which asks the input engines for buttons under it. Never held while
+    // input devices are made or let go: an input engine calls Read while it holds its callback
+    // lock, which making or letting go of a device takes.
     std::mutex mutex;
     Table table;
     // GUI thread only: the records the table was built from.
@@ -92,24 +86,8 @@ Table Build(const std::array<Settings::PlayerInput, 10>& players) {
                 if (theirs[p] || input.empty() || input == "[empty]") {
                     continue;
                 }
-                auto part = std::make_unique<Part>();
-                part->device = Common::Input::CreateInputDeviceFromString(input);
-                // As the emulated stick reads them: the modifier may be inverted.
-                Common::Input::InputCallback callback{
-                    .on_change =
-                        [pressed = part->pressed](const Common::Input::CallbackStatus& status) {
-                            *pressed = status.button_status.value;
-                        },
-                };
-                if (p == 4) {
-                    callback.on_change =
-                        [pressed = part->pressed](const Common::Input::CallbackStatus& status) {
-                            const auto& button = status.button_status;
-                            *pressed = button.inverted ? !button.value : button.value;
-                        };
-                }
-                part->device->SetCallback(std::move(callback));
-                stick->parts[p] = std::move(part);
+                // Read() asks it for the button (ReadButton), so it needs no callback.
+                stick->parts[p] = Common::Input::CreateInputDeviceFromString(input);
             }
             table[record][s] = std::move(stick);
         }
@@ -180,10 +158,12 @@ std::optional<Players::OwnStick> Read(std::size_t record, std::size_t stick) {
     const std::array<bool*, 5> fields{&pressed.up, &pressed.down, &pressed.left, &pressed.right,
                                       &pressed.modifier};
     for (std::size_t p = 0; p < fields.size(); ++p) {
-        if (Part* const part = entry->parts[p].get()) {
-            // As the input engine holds it now: its own callbacks may not have reached ours yet.
-            part->device->ForceUpdate();
-            *fields[p] = *part->pressed;
+        // As the input engine holds it now, which may be ahead of the callbacks it is delivering
+        // on another thread. A part that isn't a button stays released, as the emulated stick has
+        // it; like it, only the modifier may be inverted.
+        const auto& device = entry->parts[p];
+        if (const auto button = device ? device->ReadButton() : std::nullopt) {
+            *fields[p] = p == 4 && button->inverted ? !button->value : button->value;
         }
     }
     return Players::OwnButtonStick(pressed, {}, static_cast<float>(entry->modifier_scale));
