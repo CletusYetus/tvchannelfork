@@ -312,6 +312,21 @@ TEST_CASE("A pad binding acts for the pad's owner only", "[channel][players]") {
     players[8].connected = 1;
     players[8].buttons[0] = "engine:sdl,port:0,guid:h,button:0";
     REQUIRE(PadOwner(players, "h", "0", 0) == 0);
+
+    // A record acts for its player while one of its bindings reads something that player owns.
+    // Player 2 with A on player 1's pad still has its key for B; without it, nothing.
+    using Channel::Players::ActsFor;
+    players = {};
+    const std::string g0 = "engine:sdl,port:0,guid:g,button:0";
+    players[0].connected = 1;
+    players[0].buttons[0] = g0;
+    players[1].connected = 1;
+    players[1].buttons[0] = g0;
+    players[1].buttons[1] = "engine:keyboard,code:66";
+    REQUIRE(ActsFor(players, 0, players[0], 0));
+    REQUIRE(ActsFor(players, 1, players[1], 0));
+    players[1].buttons[1] = "[empty]";
+    REQUIRE_FALSE(ActsFor(players, 1, players[1], 0));
 }
 
 TEST_CASE("Disconnect and first free slot", "[channel][players]") {

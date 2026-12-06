@@ -436,7 +436,11 @@ void PointerLayer::Poll() {
             feed = HandheldIndex;
         }
         const auto& record = settings_players[feed];
-        if (!record.connected || !OwnsItsController(settings_players, record, i)) {
+        // A record whose A reads a controller an earlier player owns still acts through its
+        // other bindings (a key, say), with that controller's inputs left out below.
+        if (!record.connected ||
+            !(OwnsItsController(settings_players, record, i) ||
+              Players::ActsFor(settings_players, i, record, Settings::NativeButton::A))) {
             continue;
         }
         auto* controller = hid_core.GetEmulatedControllerByIndex(feed);

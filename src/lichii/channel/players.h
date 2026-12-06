@@ -270,6 +270,21 @@ bool ReadsOthersPad(const std::array<Player, N>& players, int player, std::strin
     return false;
 }
 
+// Whether `record` acts for player `player` through any binding: one that is set and doesn't
+// read a controller another player owns (ReadsOthersPad), such as a key. A record mapped only to
+// an earlier player's controller doesn't.
+template <typename Player, std::size_t N>
+bool ActsFor(const std::array<Player, N>& players, int player, const Player& record,
+             std::size_t a) {
+    const auto acts = [&](const std::string& binding) {
+        return !binding.empty() && binding != "[empty]" &&
+               !ReadsOthersPad(players, player, binding, a);
+    };
+    return std::any_of(record.buttons.begin(), record.buttons.end(), acts) ||
+           std::any_of(record.analogs.begin(), record.analogs.end(), acts) ||
+           std::any_of(record.motions.begin(), record.motions.end(), acts);
+}
+
 // Which list of a player record a binding is in.
 enum class BindingKind { Button, Analog, Motion };
 
