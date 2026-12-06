@@ -235,6 +235,22 @@ void PointerLayer::SendMenuKey(int index, int key) {
     }
 }
 
+void PointerLayer::Act(int index, int key) {
+    // An earlier press opened a dialog: this one doesn't reach what is behind it.
+    if (ModalOver(window()) != nullptr) {
+        return;
+    }
+    if (key == 0) {
+        Click(index);
+    } else {
+        SendKey(index, key);
+    }
+}
+
+void PointerLayer::ToDialog(int key) {
+    SendKeyToDialog(window(), static_cast<Qt::Key>(key));
+}
+
 namespace {
 
 // One player's input for a poll, from their emulated controller or a directly read pad.
@@ -323,6 +339,15 @@ void PointerLayer::Poll() {
                          focus_widget->property("channelJoining").toBool();
     bool any_visible = false;
     bool repaint = false;
+    // Presses run once this poll has returned. One may open a dialog and wait on it, and that
+    // dialog's event loop polls again (moving directly read pads through it) only while this poll
+    // isn't waiting on the stack: Qt doesn't run a timer inside its own timeout.
+    const auto act = [this](int index, int key) {
+        QMetaObject::invokeMethod(this, &PointerLayer::Act, Qt::QueuedConnection, index, key);
+    };
+    const auto to_dialog = [this](int key) {
+        QMetaObject::invokeMethod(this, &PointerLayer::ToDialog, Qt::QueuedConnection, key);
+    };
 
     // Players' emulated controllers first.
     const auto& settings_players = Settings::values.players.GetValue();
@@ -465,16 +490,17 @@ void PointerLayer::Poll() {
             player.visible = false;
             player.trail.clear();
             repaint = true;
-            SendMenuKey(i, nav);
+            QMetaObject::invokeMethod(this, &PointerLayer::SendMenuKey, Qt::QueuedConnection, i,
+                                      nav);
         };
 
         if (in_dialog && in.direct) {
             navigate();
             if (pressed & ButtonA) {
-                SendKeyToDialog(window(), Qt::Key_Return);
+                to_dialog(Qt::Key_Return);
             }
             if (pressed & ButtonB) {
-                SendKeyToDialog(window(), Qt::Key_Escape);
+                to_dialog(Qt::Key_Escape);
             }
             continue;
         }
@@ -573,35 +599,27 @@ void PointerLayer::Poll() {
             if (in.direct) {
                 // A clicks under the pointer while it shows, otherwise presses the focus.
                 if (pressed & ButtonA) {
-                    if (player.visible) {
-                        Click(i);
-                    } else {
-                        SendKey(i, Qt::Key_Return);
-                    }
+                    act(i, player.visible ? 0 : Qt::Key_Return);
                 }
                 if (pressed & ButtonB) {
-                    SendKey(i, Qt::Key_Escape);
+                    act(i, Qt::Key_Escape);
                 }
             } else {
                 // Player 1's A and B already reach the page as Enter and Escape through the
                 // controller navigation, which acts on what the pointer hovers.
                 if ((pressed & ButtonA) && i != 0) {
                     // Under the pointer only while it shows; a hidden one presses the focus.
-                    if (player.visible) {
-                        Click(i);
-                    } else {
-                        SendKey(i, Qt::Key_Return);
-                    }
+                    act(i, player.visible ? 0 : Qt::Key_Return);
                 }
                 if ((pressed & ButtonB) && i != 0) {
-                    SendKey(i, Qt::Key_Escape);
+                    act(i, Qt::Key_Escape);
                 }
             }
             if (pressed & (ButtonL | ButtonZL)) {
-                SendKey(i, Qt::Key_PageUp);
+                act(i, Qt::Key_PageUp);
             }
             if (pressed & (ButtonR | ButtonZR)) {
-                SendKey(i, Qt::Key_PageDown);
+                act(i, Qt::Key_PageDown);
             }
         }
     }
