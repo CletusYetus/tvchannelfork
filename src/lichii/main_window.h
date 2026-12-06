@@ -474,7 +474,8 @@ public:
     static inline bool restart_requested = false;
 
 private:
-    // F11 and Esc on the home screens, while no game runs.
+    // F11 and Esc on the home screens, while no game runs or one is suspended.
+    bool HomeOwnsFullscreen() const;
     bool HomeLooksFullscreen() const;
     void SetHomeFullscreen(bool fullscreen);
     // Tells the pointer layer whether a game runs; pointers never read input during play.

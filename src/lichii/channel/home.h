@@ -224,8 +224,9 @@ private:
     void Quiet();
     bool Quieted() const;
     // Player 1 by default: a plugged-in controller no one else uses, else the keyboard. Looked at
-    // when the home first shows and whenever a controller is plugged in or removed.
-    void CheckPlayerOne(bool startup);
+    // the first time it can be (shown, no game open, no dialog up) and then whenever a controller
+    // is plugged in or removed.
+    void CheckPlayerOne();
     void TickEffects();
     void ForwardToDialog(Qt::Key key);
     // Shows the drag strip and window buttons while the window is not full screen.

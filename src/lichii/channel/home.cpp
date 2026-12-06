@@ -545,7 +545,7 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     controls_bar->hide();
 
     pad_watch.setInterval(1500);
-    connect(&pad_watch, &QTimer::timeout, this, [this] { CheckPlayerOne(false); });
+    connect(&pad_watch, &QTimer::timeout, this, [this] { CheckPlayerOne(); });
     pad_watch.start();
 
     effect_clock.start();
@@ -2163,7 +2163,7 @@ void Home::PlayChosenMusic() {
     Music::SetGame(on_tile ? tiles[selected].program_id : 0);
 }
 
-void Home::CheckPlayerOne(bool startup) {
+void Home::CheckPlayerOne() {
     if (input_subsystem == nullptr || !isVisible() || controllers || !controllers_editable ||
         (input_allowed && !input_allowed()) || QApplication::activeModalWidget() != nullptr) {
         // Never while a game is open (in front or suspended), as on the Controllers page; that
@@ -2183,12 +2183,12 @@ void Home::CheckPlayerOne(bool startup) {
     }
     const bool changed = keys != pad_keys;
     pad_keys = std::move(keys);
-    // The first show checks once; after that (shows included) only a changed device list does,
-    // so a controller plugged in while Home was hidden is still noticed.
-    const bool first = startup && !player_one_checked;
-    if (first) {
-        player_one_checked = true;
-    } else if (!changed || !player_one_checked) {
+    // The first check that gets this far looks once, wherever it came from (a show, or the timer
+    // once a game closed or a dialog went away); after that only a changed device list does, so
+    // a controller plugged in while Home was hidden is still noticed.
+    const bool first = !player_one_checked;
+    player_one_checked = true;
+    if (!first && !changed) {
         return;
     }
 
@@ -2267,7 +2267,7 @@ void Home::showEvent(QShowEvent* event) {
     effect_timer.start();
     clock_timer.start();
     pad_watch.start();
-    CheckPlayerOne(true);
+    CheckPlayerOne();
     // Moving pictures play only when Settings allows them.
     Art::Player::Instance().SetActive(UISettings::values.channel_animated_art.GetValue());
     // The order follows the last played games, which change while the home is hidden.

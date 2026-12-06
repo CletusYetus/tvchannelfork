@@ -1994,11 +1994,10 @@ void MainWindow::InitializeHotkeys() {
                 Qt::QueuedConnection);
     };
     connect_shortcut(QStringLiteral("Exit Fullscreen"), [&] {
-        if (emulation_running && ui->action_Fullscreen->isChecked()) {
+        if (emulation_running && !game_suspended && ui->action_Fullscreen->isChecked()) {
             ui->action_Fullscreen->setChecked(false);
             ToggleFullscreen();
-        } else if (!emulation_running && UISettings::values.alternate_home_screens.GetValue() &&
-                   HomeLooksFullscreen()) {
+        } else if (HomeOwnsFullscreen() && HomeLooksFullscreen()) {
             SetHomeFullscreen(false);
         }
     });
@@ -4993,13 +4992,19 @@ void MainWindow::SetHomeFullscreen(bool fullscreen) {
     // The window only: the in-game fullscreen action and its saved preference stay as they are.
 }
 
+bool MainWindow::HomeOwnsFullscreen() const {
+    // A suspended game stays hidden behind the Channel home: F11 and Esc are the home's then too.
+    return game_suspended ||
+           (!emulation_running && UISettings::values.alternate_home_screens.GetValue());
+}
+
 void MainWindow::ToggleFullscreen() {
-    if (!emulation_running) {
+    if (!emulation_running || game_suspended) {
         // With the other home screens on, F11 switches the main window itself in and out of
         // fullscreen on the home screens. Off, it does nothing there, as before.
-        if (UISettings::values.alternate_home_screens.GetValue()) {
-            // The checkable action flipped when it was triggered. It is the next game's
-            // fullscreen, which this doesn't change: flip it back. setChecked doesn't trigger it
+        if (HomeOwnsFullscreen()) {
+            // The checkable action flipped when it was triggered. It is the games' fullscreen
+            // setting, which this doesn't change: flip it back. setChecked doesn't trigger it
             // again, and what mirrors the action follows.
             ui->action_Fullscreen->setChecked(!ui->action_Fullscreen->isChecked());
             SetHomeFullscreen(!HomeLooksFullscreen());
