@@ -88,7 +88,8 @@ private:
     void SearchIiDB(const Lookup& lookup, QStringList searched, bool failed);
     void Finish(const Lookup& lookup, const QImage& image, const QStringList& searched,
                 bool failed, bool keep_asking = false);
-    void LookUpAgain(u64 program_id, const QString& title);
+    // `match_changed`: a lookup under way may have found art for the old match, which goes too.
+    void LookUpAgain(u64 program_id, const QString& title, bool match_changed = true);
 
     QCache<u64, QImage> images;
     QSet<u64> pending;
@@ -96,6 +97,7 @@ private:
     // Games shown while their lookup was pending, and games whose files changed during one.
     QSet<u64> requested;
     QSet<u64> redo;
+    QSet<u64> redo_match; // Of `redo`, those whose match changed (LookUpAgain).
     QSet<u64> prefetched;
     QList<Lookup> queue;
     bool running = false;

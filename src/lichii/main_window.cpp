@@ -12,7 +12,6 @@
 #endif
 
 #include <algorithm>
-#include <bit>
 #include <tuple>
 #include <utility>
 #include <QStackedLayout>
@@ -1482,8 +1481,11 @@ void MainWindow::InitializeWidgets() {
     connect(loading_screen, &LoadingScreen::Hidden, this, [&] {
         loading_screen->Clear();
         if (emulation_running) {
-            render_window->show();
-            render_window->setFocus();
+            // A game suspended to the Channel home while it loaded stays hidden behind it.
+            if (!game_suspended) {
+                render_window->show();
+                render_window->setFocus();
+            }
             OnToggleStatusBar();
             UpdateOnlineSpeedLock();
         }
@@ -5263,6 +5265,15 @@ void MainWindow::ToggleWindowMode() {
             // Suspended: the Channel home stays; ResumeSuspended() shows the game again.
             render_window->setVisible(false);
         } else if (emulation_running) {
+            // The home's own fullscreen ends as the game takes the main window, as when a game
+            // starts in it (see BootGame), and comes back when the game ends or leaves it.
+            if (home_fullscreen) {
+                home_fullscreen_after_game = isFullScreen();
+                if (home_fullscreen_after_game) {
+                    SetHomeFullscreen(false);
+                }
+                home_fullscreen = false;
+            }
             render_window->setVisible(true);
             render_window->setFocus();
             SetHomeInlineEmulation(true);
@@ -5277,6 +5288,9 @@ void MainWindow::ToggleWindowMode() {
             render_window->setVisible(true);
             render_window->RestoreGeometry();
             SetHomeInlineEmulation(false);
+            if (std::exchange(home_fullscreen_after_game, false)) {
+                SetHomeFullscreen(true);
+            }
         }
     }
 }
@@ -5347,12 +5361,19 @@ void MainWindow::ResetWindowSize1080() {
 }
 
 void MainWindow::SetGameListMode(Settings::GameListMode mode) {
-    ui->action_Grid_View->setChecked(mode == Settings::GameListMode::GridView);
-    ui->action_Tree_View->setChecked(mode == Settings::GameListMode::TreeView);
-    ui->action_Carousel_View->setChecked(mode == Settings::GameListMode::CarouselView);
+    // The old window (Basic) shows the list only: what Spotlight saved stays for Spotlight.
+    const bool classic = UISettings::ClassicWindow();
+    if (!classic) {
+        UISettings::values.game_list_mode = mode;
+    }
+    const auto shown = UISettings::EffectiveGameListMode();
+    ui->action_Grid_View->setChecked(shown == Settings::GameListMode::GridView);
+    ui->action_Tree_View->setChecked(shown == Settings::GameListMode::TreeView);
+    ui->action_Carousel_View->setChecked(shown == Settings::GameListMode::CarouselView);
+    ui->action_Grid_View->setEnabled(!classic);
+    ui->action_Carousel_View->setEnabled(!classic);
 
-    UISettings::values.game_list_mode = mode;
-    ui->action_Show_Game_Name->setEnabled(mode != Settings::GameListMode::TreeView);
+    ui->action_Show_Game_Name->setEnabled(shown != Settings::GameListMode::TreeView);
 
     CheckIconSize();
     game_list->ResetViewMode();
@@ -5963,39 +5984,30 @@ void MainWindow::ResumeWhenButtonsReleased() {
     // button) is waited for however long it is held: the game would get that press. Any other
     // held button (a stick left tilted, say) holds the game back 1.5 s at most.
     // What a TAS script holds is the script's, not a press of Resume: the paused game shows no
-    // frames to move the script on, so it would hold the wait open. It is left out of the presses
-    // (a held button still waits 1.5 s at most), stopped or not, until the script lets go.
-    using InputCommon::TasInput::TasButton;
-    const auto* tas = input_subsystem->GetTas();
-    const auto scripted = [tas](std::size_t player, TasButton button) {
-        const PadIdentifier identifier{.guid = Common::UUID{}, .port = player, .pad = 0};
-        return tas != nullptr &&
-               tas->GetButton(identifier, std::countr_zero(static_cast<u64>(button)));
-    };
+    // frames to move the script on, so it would hold the wait open. A button counts as pressed
+    // only while the controller has it from its own binding (a key or a controller), as the
+    // controller tells by where its state last came from: a script's hold isn't, stopped or not,
+    // but a key or controller pressed over it is, until let go. A script's hold still waits 1.5 s
+    // at most, as any held button.
     bool pressing = false;
     bool held = false;
     for (std::size_t i = 0; i <= 8; ++i) {
         const auto* controller = hid.GetEmulatedControllerByIndex(i);
         if (controller && controller->IsConnected()) {
-            const u64 buttons = static_cast<u64>(controller->GetNpadButtons().raw);
-            // The native buttons A to DDown are the npad bits of the same number.
-            u64 presses = 0;
-            const auto press_with = [&](Settings::NativeButton::Values button,
-                                        TasButton tas_button) {
-                if (!scripted(i, tas_button)) {
-                    presses |= 1ULL << button;
-                }
+            const auto values = controller->GetButtonsValues();
+            const auto pressed = [&](Settings::NativeButton::Values button) {
+                const auto& value = values[button];
+                return value.value &&
+                       value.uuid ==
+                           Common::UUID{controller->GetButtonParam(button).Get("guid", "")};
             };
-            press_with(Settings::NativeButton::A, TasButton::BUTTON_A);
             const auto enter = ControllerNavigation::EnterButton(controller->GetNpadStyleIndex());
-            if (enter == Settings::NativeButton::X) {
-                press_with(enter, TasButton::BUTTON_X);
-            } else if (enter == Settings::NativeButton::DDown) {
-                press_with(enter, TasButton::BUTTON_DOWN);
-            }
-            pressing |= (buttons & presses) != 0 || (controller->GetHomeButtons().home != 0 &&
-                                                     !scripted(i, TasButton::BUTTON_HOME));
-            held |= buttons != 0;
+            pressing |=
+                pressed(Settings::NativeButton::A) ||
+                ((enter == Settings::NativeButton::X || enter == Settings::NativeButton::DDown) &&
+                 pressed(enter)) ||
+                pressed(Settings::NativeButton::Home);
+            held |= static_cast<u64>(controller->GetNpadButtons().raw) != 0;
         }
     }
     if (pressing || (held && SteadyNowMs() - resume_wait_start < 1500)) {
@@ -6243,7 +6255,7 @@ void MainWindow::CheckIconSize() {
     // When in grid/carousel view mode, with text off
     // there is no point in having icons turned off
     const bool icons_required =
-        UISettings::values.game_list_mode.GetValue() != Settings::GameListMode::TreeView &&
+        UISettings::EffectiveGameListMode() != Settings::GameListMode::TreeView &&
         !UISettings::values.show_game_name.GetValue();
     if (icons_required && setting.GetValue() == 0) {
         setting.SetValue(setting.GetDefault());
@@ -6373,12 +6385,17 @@ QList<ConfigureDialog::ArtworkGame> ArtworkGames(const QStandardItemModel* model
 
 void MainWindow::OnConfigure() {
     // While a game is suspended Lichii mutes it: Settings shows, changes and saves the player's
-    // own Mute, and the game is muted again afterwards.
-    if (game_suspended) {
+    // own Mute, and the game is muted again afterwards. A second Settings opened over the first
+    // (a controller's Configure press) leaves that to the first.
+    const bool expose_mute = game_suspended && !mute_exposed;
+    if (expose_mute) {
         Settings::values.audio_muted = audio_muted_before_suspend;
         mute_exposed = true;
     }
-    const auto mute_suspended = qScopeGuard([this] {
+    const auto mute_suspended = qScopeGuard([this, &expose_mute] {
+        if (!expose_mute) {
+            return;
+        }
         mute_exposed = false;
         if (game_suspended) {
             audio_muted_before_suspend = Settings::values.audio_muted.GetValue();

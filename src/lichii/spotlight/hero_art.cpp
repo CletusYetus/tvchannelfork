@@ -251,15 +251,19 @@ void HeroArt::Reset(u64 program_id, const QString& title) {
 
 void HeroArt::RemoveCustom(u64 program_id, const QString& title) {
     RemoveArt(program_id, {"custom.jpg"});
-    LookUpAgain(program_id, title);
+    // The match stays, and so does the art downloaded for it: it shows in place of the user's.
+    LookUpAgain(program_id, title, false);
 }
 
-void HeroArt::LookUpAgain(u64 program_id, const QString& title) {
+void HeroArt::LookUpAgain(u64 program_id, const QString& title, bool match_changed) {
     images.remove(program_id);
     without_art.remove(program_id);
     if (pending.contains(program_id)) {
         // The lookup under way started from the old files; Finish drops its result and asks again.
         redo.insert(program_id);
+        if (match_changed) {
+            redo_match.insert(program_id);
+        }
         requested.insert(program_id);
         return;
     }
@@ -381,7 +385,9 @@ void HeroArt::Finish(const Lookup& lookup, const QImage& image, const QStringLis
     const u64 id = lookup.program_id;
     pending.remove(id);
     if (redo.remove(id)) {
-        RemoveArt(id, {"jpg", "none"});
+        if (redo_match.remove(id)) {
+            RemoveArt(id, {"jpg", "none"});
+        }
         emit Ready(id);
         Request(id, lookup.title);
         StartNext();

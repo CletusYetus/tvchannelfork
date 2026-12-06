@@ -39,6 +39,11 @@ void ControllerNavigation::SetConnectedOnly(bool connected_only_) {
     connected_only = connected_only_;
 }
 
+void ControllerNavigation::SetStickReader(StickReader reader) {
+    std::scoped_lock<std::mutex> lock{mutex};
+    stick_reader = std::move(reader);
+}
+
 bool ControllerNavigation::ReadsPlayer1() const {
     return !connected_only || Settings::values.players.GetValue()[0].connected;
 }
@@ -107,10 +112,15 @@ void ControllerNavigation::ControllerUpdateButton() {
     for (std::size_t i = 0; i < player1_buttons.size(); ++i) {
         const bool button =
             (player1 && player1_buttons[i].value) || (handheld && handheld_buttons[i].value);
+        // As the records read now held it before: a button a record held when it came to be
+        // read presses once it is let go and pressed again.
+        const bool before = (player1 && record_buttons[0][i]) || (handheld && record_buttons[1][i]);
+        record_buttons[0][i] = player1_buttons[i].value;
+        record_buttons[1][i] = handheld_buttons[i].value;
         button_records[i] = (player1 && player1_buttons[i].value ? 1 : 0) |
                             (handheld && handheld_buttons[i].value ? 2 : 0);
         // Trigger only once
-        button_values[i].locked = button == button_values[i].value;
+        button_values[i].locked = button == before;
         button_values[i].value = button;
     }
 
@@ -144,53 +154,53 @@ void ControllerNavigation::ControllerUpdateStick() {
     const bool handheld = ReadsHandheld(true);
     const auto controller_type = (player1 || !handheld ? player1_controller : handheld_controller)
                                      ->GetNpadStyleIndex();
-    const auto& player1_sticks = player1_controller->GetSticksValues();
-    const auto& handheld_sticks = handheld_controller->GetSticksValues();
+    // Each record's sticks, as far as they move for player 1 (see SetStickReader).
+    std::array<Core::HID::SticksValues, 2> sticks{player1_controller->GetSticksValues(),
+                                                  handheld_controller->GetSticksValues()};
+    for (std::size_t record = 0; stick_reader && record < sticks.size(); ++record) {
+        for (std::size_t i = 0; i < sticks[record].size(); ++i) {
+            if (const auto own = stick_reader(record == 0 ? 0 : HandheldRecord, i)) {
+                sticks[record][i] = *own;
+            }
+        }
+    }
+    const std::array<bool, 2> reads{player1, handheld};
     // Only the stick that navigates for this controller: the other one moving or letting go
     // doesn't repeat a held direction.
     const std::size_t navigating = controller_type == Core::HID::NpadStyleIndex::JoyconRight
                                        ? Settings::NativeAnalog::RStick
                                        : Settings::NativeAnalog::LStick;
-    bool update = false;
-
-    for (std::size_t i = 0; i < player1_sticks.size(); ++i) {
-        const Common::Input::StickStatus stick{
-            .left = (player1 && player1_sticks[i].left) || (handheld && handheld_sticks[i].left),
-            .right =
-                (player1 && player1_sticks[i].right) || (handheld && handheld_sticks[i].right),
-            .up = (player1 && player1_sticks[i].up) || (handheld && handheld_sticks[i].up),
-            .down = (player1 && player1_sticks[i].down) || (handheld && handheld_sticks[i].down),
-        };
-        // Trigger only once
-        if (i == navigating &&
-            (stick.down != stick_values[i].down || stick.left != stick_values[i].left ||
-             stick.right != stick_values[i].right || stick.up != stick_values[i].up)) {
-            update = true;
+    // What the records read now hold, now and at the last update: a direction a record already
+    // held when it came to be read isn't a new one.
+    const auto held = [&](const std::array<Core::HID::SticksValues, 2>& values) {
+        Common::Input::StickStatus stick{};
+        for (std::size_t record = 0; record < values.size(); ++record) {
+            const auto& value = values[record][navigating];
+            if (reads[record]) {
+                stick.left = stick.left || value.left;
+                stick.right = stick.right || value.right;
+                stick.up = stick.up || value.up;
+                stick.down = stick.down || value.down;
+            }
         }
-        stick_values[i] = stick;
-    }
-    const auto before = record_sticks;
-    record_sticks[0] = player1_sticks;
-    record_sticks[1] = handheld_sticks;
-
-    if (!update) {
+        return stick;
+    };
+    const Common::Input::StickStatus stick = held(sticks);
+    const Common::Input::StickStatus before = held(record_sticks);
+    record_sticks = sticks;
+    // Trigger only once
+    if (stick.down == before.down && stick.left == before.left && stick.right == before.right &&
+        stick.up == before.up) {
         return;
     }
-    // The records that hold the direction sent, and which of them newly do.
+    // The records that hold the direction sent.
     using Held = bool Common::Input::StickStatus::*;
     using Channel::Players::StickDirection;
-    const auto send = [&](Qt::Key key, Held held, StickDirection direction) {
+    const auto send = [&](Qt::Key key, Held direction_held, StickDirection direction) {
         int records = 0;
-        for (const std::size_t record : {std::size_t{0}, std::size_t{1}}) {
-            const auto& now = (record == 0 ? player1_sticks : handheld_sticks)[navigating];
-            const auto& was = before[record][navigating];
-            if (!(record == 0 ? player1 : handheld) || !(now.*held)) {
-                continue;
-            }
-            records |= 1 << record;
-            if (Channel::Players::NewHold(was.*held, true, was.x.value, was.y.value, now.x.value,
-                                          now.y.value)) {
-                records |= 4 << record;
+        for (std::size_t record = 0; record < sticks.size(); ++record) {
+            if (reads[record] && sticks[record][navigating].*direction_held) {
+                records |= 1 << record;
             }
         }
         Send(key, StickInput(navigating, static_cast<int>(direction)), records);
@@ -202,55 +212,55 @@ void ControllerNavigation::ControllerUpdateStick() {
     case Core::HID::NpadStyleIndex::JoyconDual:
     case Core::HID::NpadStyleIndex::Handheld:
     case Core::HID::NpadStyleIndex::GameCube:
-        if (stick_values[Settings::NativeAnalog::LStick].down) {
+        if (stick.down) {
             send(Qt::Key_Down, &Status::down, StickDirection::Down);
             return;
         }
-        if (stick_values[Settings::NativeAnalog::LStick].left) {
+        if (stick.left) {
             send(Qt::Key_Left, &Status::left, StickDirection::Left);
             return;
         }
-        if (stick_values[Settings::NativeAnalog::LStick].right) {
+        if (stick.right) {
             send(Qt::Key_Right, &Status::right, StickDirection::Right);
             return;
         }
-        if (stick_values[Settings::NativeAnalog::LStick].up) {
+        if (stick.up) {
             send(Qt::Key_Up, &Status::up, StickDirection::Up);
             return;
         }
         break;
     case Core::HID::NpadStyleIndex::JoyconLeft:
-        if (stick_values[Settings::NativeAnalog::LStick].left) {
+        if (stick.left) {
             send(Qt::Key_Down, &Status::left, StickDirection::Left);
             return;
         }
-        if (stick_values[Settings::NativeAnalog::LStick].up) {
+        if (stick.up) {
             send(Qt::Key_Left, &Status::up, StickDirection::Up);
             return;
         }
-        if (stick_values[Settings::NativeAnalog::LStick].down) {
+        if (stick.down) {
             send(Qt::Key_Right, &Status::down, StickDirection::Down);
             return;
         }
-        if (stick_values[Settings::NativeAnalog::LStick].right) {
+        if (stick.right) {
             send(Qt::Key_Up, &Status::right, StickDirection::Right);
             return;
         }
         break;
     case Core::HID::NpadStyleIndex::JoyconRight:
-        if (stick_values[Settings::NativeAnalog::RStick].right) {
+        if (stick.right) {
             send(Qt::Key_Down, &Status::right, StickDirection::Right);
             return;
         }
-        if (stick_values[Settings::NativeAnalog::RStick].down) {
+        if (stick.down) {
             send(Qt::Key_Left, &Status::down, StickDirection::Down);
             return;
         }
-        if (stick_values[Settings::NativeAnalog::RStick].up) {
+        if (stick.up) {
             send(Qt::Key_Right, &Status::up, StickDirection::Up);
             return;
         }
-        if (stick_values[Settings::NativeAnalog::RStick].left) {
+        if (stick.left) {
             send(Qt::Key_Up, &Status::left, StickDirection::Left);
             return;
         }

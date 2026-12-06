@@ -52,6 +52,7 @@
 #include "lichii/channel/motion.h"
 #include "lichii/channel/music.h"
 #include "lichii/channel/order.h"
+#include "lichii/channel/own_sticks.h"
 #include "lichii/channel/path_case.h"
 #include "lichii/channel/players.h"
 #include "lichii/channel/pointer_layer.h"
@@ -479,6 +480,8 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     // Every controller has one route here (see PointerLayer::Poll): records that aren't connected
     // keep their mappings but feed nothing, so their controllers can act for another player.
     navigation->SetConnectedOnly(true);
+    // Sticks as far as they move for player 1 (see OwnSticks).
+    navigation->SetStickReader(OwnSticks::ForNavigation());
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
@@ -754,6 +757,7 @@ void Home::Rebuild() {
             Spotlight::HeroArt::Instance().Prefetch(tile.program_id, tile.title);
         }
     }
+    Announce();
     update();
 }
 
@@ -1034,6 +1038,7 @@ void Home::Select(int index) {
         music_timer.start();
     }
     zone = Zone::Grid;
+    Announce();
     update();
 }
 
@@ -1044,6 +1049,7 @@ void Home::SetZone(Zone next) {
             music_timer.stop();
             Music::SetGame(0);
         }
+        Announce();
         update();
     }
 }
@@ -1076,6 +1082,7 @@ void Home::PageBy(int delta) {
             zone = delta > 0 ? Zone::LeftArrow : Zone::RightArrow;
         }
     }
+    Announce();
     update();
 }
 
@@ -1090,6 +1097,44 @@ void Home::NoteFocus() {
         Sounds::Hover();
     }
     last_focus_key = key;
+    Announce();
+}
+
+void Home::Announce() {
+    QString name;
+    QString description;
+    if (zone == Zone::Top) {
+        name = top_selected == 0 ? tr("Users") : tr("Discord");
+    } else if (zone == Zone::LeftArrow) {
+        name = tr("Previous page");
+    } else if (zone == Zone::RightArrow) {
+        name = tr("Next page");
+    } else if (zone == Zone::Bar) {
+        name = BarLabel(bar_selected);
+    } else if (selected < 0 || selected >= tiles.size()) {
+        name = tr("No games");
+    } else {
+        name = tr("%1, tile %2 of %3, page %4 of %5")
+                   .arg(IsBlank(tiles[selected]) ? tr("Empty") : tiles[selected].title)
+                   .arg(selected + 1)
+                   .arg(tiles.size())
+                   .arg(page + 1)
+                   .arg(PageCount());
+        if (carrying) {
+            description = tr("Picked up: the arrow keys move it, Enter puts it down.");
+        } else if (editing) {
+            description = tr("Rearranging: Enter picks the tile up, Escape finishes.");
+        } else if (IsSuspendedTile(tiles[selected])) {
+            description = tr("Suspended");
+        }
+    }
+    name = tr("Home: %1").arg(name);
+    if (accessibleName() != name) {
+        setAccessibleName(name);
+    }
+    if (accessibleDescription() != description) {
+        setAccessibleDescription(description);
+    }
 }
 
 void Home::Activate() {
@@ -1367,6 +1412,8 @@ bool Home::event(QEvent* event) {
 }
 
 void Home::keyPressEvent(QKeyEvent* event) {
+    // Whatever the key moved or started (rearranging, a pick-up) is named once it has.
+    const auto announce = qScopeGuard([this] { Announce(); });
     if (IsActivation(event) && Quieted()) {
         event->accept();
         return;
@@ -1408,6 +1455,10 @@ void Home::keyPressEvent(QKeyEvent* event) {
         case Qt::Key_Space:
             if (selected == 0) {
                 Sounds::Hover(); // The first tile stays first.
+            } else if (!carrying && selected / Grid::PageSize(shape) != page) {
+                // Only a tile on the page shown is picked up: not one an empty page left
+                // selected behind it.
+                Sounds::Hover();
             } else {
                 carrying = !carrying;
                 mouse_dragging = false;
@@ -1657,6 +1708,7 @@ void Home::leaveEvent(QEvent*) {
 }
 
 void Home::mouseMoveEvent(QMouseEvent* event) {
+    const auto announce = qScopeGuard([this] { Announce(); });
     // The real mouse is player 1; the pointer layer marks its own events with the player.
     const int player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     // A dragged tile follows only the pointer that picked it up.
@@ -2213,8 +2265,9 @@ void Home::resizeEvent(QResizeEvent* event) {
         }
     }
     PadBlanks();
-    // The page follows the focused tile when the number of tiles per page changes.
-    if (!tiles.isEmpty() && zone == Zone::Grid) {
+    // The page follows the focused tile when the number of tiles per page changes, and always a
+    // carried one, wherever the focus is.
+    if (!tiles.isEmpty() && (zone == Zone::Grid || carrying)) {
         page = selected / Grid::PageSize(Shape());
     }
     page = std::clamp(page, 0, PageCount() - 1);
@@ -2345,10 +2398,29 @@ void Home::CheckPlayerOne() {
     // A keyboard player 1 takes a free pad only on the keyboard alone: a mapping that reads a
     // controller too (A on a key, a stick on a pad) is the player's own and stays.
     const bool keyboard_only = engine == "keyboard" && !Players::ReadsController(one);
+    // The keys kept for a pad Lichii gave a keyboard player 1 last only while it is mapped as
+    // Lichii mapped it: changed since, it is the player's own.
+    if (!own_choice) {
+        keys_before_pad.reset();
+    }
     bool assigned = false;
     if (empty || keyboard_only) {
         if (free_pad != nullptr) {
+            const Settings::PlayerInput keys = one;
             assigned = ControllersPage::MapPad(0, free_pad->Serialize(), input_subsystem);
+            if (assigned && keyboard_only) {
+                keys_before_pad = keys;
+            }
+        } else if (empty && keys_before_pad) {
+            // The pad that stood in for a keyboard player 1's keys is gone: their keys come back.
+            auto& player = players[0];
+            player.buttons = keys_before_pad->buttons;
+            player.analogs = keys_before_pad->analogs;
+            player.motions = keys_before_pad->motions;
+            player.controller_type = keys_before_pad->controller_type;
+            player.connected = true;
+            keys_before_pad.reset();
+            assigned = true;
         } else if (empty) {
             ControllersPage::MapKeyboard(0);
             assigned = true;
@@ -2983,6 +3055,7 @@ Banner::Banner(const Tile& tile_, bool suspended_, const QImage& frame_, const Q
             qOverload<>(&QWidget::update));
     const auto buttons = Buttons();
     selected = static_cast<int>(buttons.indexOf(Button::Play));
+    Announce();
 }
 
 QList<Banner::Button> Banner::Buttons() const {
@@ -2991,6 +3064,34 @@ QList<Banner::Button> Banner::Buttons() const {
         return {Button::Back, Button::Settings, Button::Close, Button::Play};
     }
     return {Button::Back, Button::Settings, Button::Play};
+}
+
+QString Banner::Label(Button button) const {
+    if (button == Button::Play) {
+        return suspended ? tr("Resume") : tr("Start");
+    }
+    if (button == Button::Close) {
+        return tr("Close game");
+    }
+    return button == Button::Settings ? tr("Settings") : tr("Menu");
+}
+
+void Banner::Announce() {
+    const auto buttons = Buttons();
+    if (selected < 0 || selected >= buttons.size()) {
+        return;
+    }
+    const QString name = tr("%1: %2, button %3 of %4")
+                             .arg(tile.title, Label(buttons[selected]))
+                             .arg(selected + 1)
+                             .arg(buttons.size());
+    if (accessibleName() != name) {
+        setAccessibleName(name);
+    }
+    const QString description = suspended ? tr("Suspended. %1").arg(playtime_text) : playtime_text;
+    if (accessibleDescription() != description) {
+        setAccessibleDescription(description);
+    }
 }
 
 QRectF Banner::ScreenRect() const {
@@ -3085,11 +3186,13 @@ void Banner::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Left:
     case Qt::Key_Backtab:
         selected = std::max(0, selected - 1);
+        Announce();
         update();
         break;
     case Qt::Key_Right:
     case Qt::Key_Tab:
         selected = std::min(count - 1, selected + 1);
+        Announce();
         update();
         break;
     case Qt::Key_Up:
@@ -3126,6 +3229,7 @@ void Banner::mouseMoveEvent(QMouseEvent* event) {
     if (b >= 0 && b != selected) {
         selected = b;
         Sounds::Hover();
+        Announce();
     }
     update();
 }
@@ -3285,21 +3389,7 @@ void Banner::paintEvent(QPaintEvent*) {
         const bool big = buttons[i] == Button::Play || buttons[i] == Button::Back;
         Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(),
                           focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.5);
-        QString label;
-        switch (buttons[i]) {
-        case Button::Play:
-            label = suspended ? tr("Resume") : tr("Start");
-            break;
-        case Button::Close:
-            label = tr("Close game");
-            break;
-        case Button::Settings:
-            label = tr("Settings");
-            break;
-        case Button::Back:
-            label = tr("Menu");
-            break;
-        }
+        const QString label = Label(buttons[i]);
         p.setPen(buttons[i] == Button::Play ? Theme::Highlight().darker(Theme::Light() ? 130 : 100)
                                             : Theme::Ink());
         p.setFont(Theme::Font(big ? (r.width() < 180 ? 17 : 22) : (r.width() < 130 ? 12 : 16), 750));

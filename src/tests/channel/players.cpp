@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <string>
 
@@ -204,8 +205,8 @@ TEST_CASE("Records that read the same controller through any binding share it",
     REQUIRE(pad_a.motions[0] == "engine:sdl,port:0,guid:y,motion:0");
     REQUIRE(OnKeyboard(pad_a, 0));
 
-    // A stick made from buttons with a direction on the held pad: the stick takes default keys.
-    // One made from keys alone stays.
+    // A stick made from buttons with a direction on the held pad, replaced by a binding that isn't
+    // a stick made from buttons: only that direction goes. One made from keys alone stays.
     const std::string pad_stick =
         "engine:analog_from_button,up:engine$0sdl$1port$00$1guid$0x$1button$011,"
         "down:engine$0keyboard$1code$083,modifier:engine$0keyboard$1code$016,modifier_scale:0.5";
@@ -217,7 +218,8 @@ TEST_CASE("Records that read the same controller through any binding share it",
     REQUIRE(Channel::Players::ReadsController(sticks));
     REQUIRE(Channel::Players::SharesController(sticks, pad_x));
     Channel::Players::ReplaceShared(sticks, pad_x, default_key);
-    REQUIRE(sticks.analogs[0] == "engine:keyboard,code:200");
+    REQUIRE(sticks.analogs[0] == "engine:analog_from_button,down:engine$0keyboard$1code$083,"
+                                 "modifier:engine$0keyboard$1code$016,modifier_scale:0.5");
     REQUIRE(sticks.analogs[1] == key_stick);
     REQUIRE_FALSE(Channel::Players::SharesController(sticks, pad_x));
     REQUIRE(Channel::Players::Unescape("a$0b$1c$2d$3") == "a:b,c$d$3");
@@ -262,10 +264,24 @@ TEST_CASE("Records that read the same controller through any binding share it",
     REQUIRE(Channel::Players::WithParam("engine:x,ab:1", "a", "2") == "engine:x,ab:1,a:2");
 
     // Cleared instead, nothing reads the pad any more.
+    const auto unmapped = [](BindingKind, std::size_t) { return std::string{}; };
     Record cleared{{"engine:sdl,port:0,guid:x,button:0", "", ""}, {"", ""}, {""}};
-    Channel::Players::ReplaceShared(cleared, pad_x,
-                                    [](BindingKind, std::size_t) { return std::string{}; });
+    Channel::Players::ReplaceShared(cleared, pad_x, unmapped);
     REQUIRE_FALSE(Channel::Players::HasBindings(cleared));
+    // Up on W and right on the held pad, with nothing to replace right: W stays. A stick left with
+    // no part at all is cleared.
+    const std::string right_on_x =
+        "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+        "right:engine$0sdl$1port$00$1guid$0x$1button$014,modifier_scale:0.5";
+    const std::string all_on_x =
+        "engine:analog_from_button,up:engine$0sdl$1port$00$1guid$0x$1button$011,"
+        "modifier_scale:0.5";
+    Record partly{{"", "", ""}, {right_on_x, all_on_x}, {""}};
+    Channel::Players::ReplaceShared(partly, pad_x, unmapped);
+    REQUIRE(partly.analogs[0] ==
+            "engine:analog_from_button,up:engine$0keyboard$1code$087,modifier_scale:0.5");
+    REQUIRE(partly.analogs[1].empty());
+    REQUIRE_FALSE(Channel::Players::SharesController(partly, pad_x));
 }
 
 TEST_CASE("A pad binding acts for the pad's owner only", "[channel][players]") {
@@ -336,10 +352,12 @@ TEST_CASE("A pad binding acts for the pad's owner only", "[channel][players]") {
 }
 
 TEST_CASE("A stick acts for its owner in its own directions", "[channel][players]") {
-    using Channel::Players::NewHold;
-    using Channel::Players::OwnStickPosition;
+    using Channel::Players::OthersStickParts;
+    using Channel::Players::OwnButtonStick;
+    using Channel::Players::OwnStick;
     using Channel::Players::StickDirection;
     using Channel::Players::StickKeyActs;
+    using Channel::Players::StickParts;
     struct Record {
         std::array<std::string, 16> buttons;
         std::array<std::string, 2> analogs;
@@ -352,51 +370,77 @@ TEST_CASE("A stick acts for its owner in its own directions", "[channel][players
     players[0].buttons[0] = "engine:keyboard,code:65";
     players[1].connected = 1;
     players[1].buttons[0] = "engine:sdl,port:0,guid:x,button:0";
+    constexpr float range = Channel::Players::ButtonStickRange;
+    const auto close_to = [](float a, float b) { return std::abs(a - b) < 1e-6f; };
+    const auto same = [&close_to](const OwnStick& a, const OwnStick& b) {
+        return close_to(a.x, b.x) && close_to(a.y, b.y) && a.up == b.up && a.down == b.down &&
+               a.left == b.left && a.right == b.right;
+    };
+    const OwnStick still{};
+    const OwnStick up{0.0f, range, true, false, false, false};
 
-    // Player 1's stick: up on W, right on player 2's pad.
-    const std::string mixed = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
-                              "right:engine$0sdl$1port$00$1guid$0x$1button$014";
-    // W alone: up, newly held, moves the menu.
-    REQUIRE(NewHold(false, true, 0.0f, 0.0f, 0.0f, 1.0f));
-    REQUIRE(StickKeyActs(players, 0, mixed, StickDirection::Up, true, 0));
-    // Player 2's right, while W is held, sends right: player 2's, not player 1's.
-    REQUIRE(NewHold(false, true, 0.0f, 1.0f, 0.707f, 0.707f));
-    REQUIRE_FALSE(StickKeyActs(players, 0, mixed, StickDirection::Right, true, 0));
-    // Player 2 letting go of right sends up again, held all along: not a press of player 1's.
-    REQUIRE_FALSE(NewHold(true, true, 0.707f, 0.707f, 0.0f, 1.0f));
-    REQUIRE_FALSE(StickKeyActs(players, 0, mixed, StickDirection::Up, false, 0));
-    // The pointer: right is left out, up stays.
-    REQUIRE(OwnStickPosition(players, 0, mixed, 0.707f, 0.707f, 0) ==
-            std::pair<float, float>{0.0f, 0.707f});
-    REQUIRE(OwnStickPosition(players, 0, mixed, -1.0f, 0.0f, 0) ==
-            std::pair<float, float>{-1.0f, 0.0f});
+    // Player 1's stick: up on W, down on player 2's pad. Player 2's down acts for player 2 only.
+    const std::string down_on_x = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                                  "down:engine$0sdl$1port$00$1guid$0x$1button$015";
+    const StickParts theirs = OthersStickParts(players, 0, down_on_x, 0);
+    REQUIRE(theirs.down);
+    REQUIRE_FALSE(theirs.up);
+    REQUIRE(StickKeyActs(players, 0, down_on_x, StickDirection::Up, 0));
+    REQUIRE_FALSE(StickKeyActs(players, 0, down_on_x, StickDirection::Down, 0));
+    // W held: up. Player 2 presses down: up stays, nothing cancels it, so the navigation sends
+    // nothing and the pointer keeps moving. Player 2 lets go: up still, again nothing is sent.
+    REQUIRE(same(OwnButtonStick({.up = true}, theirs, 0.5f), up));
+    REQUIRE(same(OwnButtonStick({.up = true, .down = true}, theirs, 0.5f), up));
+    // Down alone moves nothing for player 1; W let go and pressed again holds up anew.
+    REQUIRE(same(OwnButtonStick({.down = true}, theirs, 0.5f), still));
+    REQUIRE(same(OwnButtonStick({}, theirs, 0.5f), still));
 
-    // Player 1's stick: up on W, the modifier on player 2's pad (scale 0.5).
-    const std::string modifier = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
-                                 "modifier:engine$0sdl$1port$00$1guid$0x$1button$04";
-    // W held, player 2 presses the modifier: the stick halves to 0.5, at the threshold a
-    // direction is held above, so up is let go and no key is sent. Player 2 lets go: up again,
-    // in the same direction, only longer: no new hold, so no key for player 1.
-    REQUIRE_FALSE(NewHold(false, true, 0.0f, 0.5f, 0.0f, 1.0f));
-    REQUIRE_FALSE(StickKeyActs(players, 0, modifier, StickDirection::Up, false, 0));
-    // W pressed alone still moves the menu.
-    REQUIRE(StickKeyActs(players, 0, modifier, StickDirection::Up, true, 0));
-    // The pointer moves as far as without the modifier.
-    REQUIRE(OwnStickPosition(players, 0, modifier, 0.0f, 0.5f, 0) ==
-            std::pair<float, float>{0.0f, 1.0f});
+    // Player 1's stick: up on W, right on player 2's pad. Right pressed with W is up alone.
+    const std::string right_on_x = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                                   "right:engine$0sdl$1port$00$1guid$0x$1button$014";
+    REQUIRE(same(OwnButtonStick({.up = true, .right = true},
+                                OthersStickParts(players, 0, right_on_x, 0), 0.5f),
+                 up));
+    REQUIRE_FALSE(StickKeyActs(players, 0, right_on_x, StickDirection::Right, 0));
 
-    // A stick without parts on another player's pad counts as before, held or new.
-    const std::string own = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
-                            "modifier:engine$0keyboard$1code$016";
-    REQUIRE(StickKeyActs(players, 0, own, StickDirection::Up, false, 0));
+    // Player 1's stick: up on W, the modifier on player 2's pad. However far the modifier would
+    // shorten the stick (half, or nothing at 0%), up stays held at full length while player 2
+    // presses and lets go of it: the navigation sends nothing, and W pressed with it held moves
+    // the menu.
+    const std::string modifier_on_x = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                                      "modifier:engine$0sdl$1port$00$1guid$0x$1button$04";
+    const StickParts modifier_theirs = OthersStickParts(players, 0, modifier_on_x, 0);
+    REQUIRE(modifier_theirs.modifier);
+    for (const float scale : {0.5f, 0.0f}) {
+        REQUIRE(same(OwnButtonStick({.up = true, .modifier = true}, modifier_theirs, scale), up));
+        REQUIRE(same(OwnButtonStick({.up = true}, modifier_theirs, scale), up));
+        REQUIRE(same(OwnButtonStick({.modifier = true}, modifier_theirs, scale), still));
+    }
+    REQUIRE(StickKeyActs(players, 0, modifier_on_x, StickDirection::Up, 0));
+
+    // A modifier of this player's still shortens the stick, as the emulated one: at half, up is
+    // let go. A diagonal points at 45 degrees and holds both directions; opposite ones of this
+    // player's cancel.
+    const StickParts none{};
+    REQUIRE(same(OwnButtonStick({.up = true, .modifier = true}, none, 0.5f),
+                 OwnStick{0.0f, 0.5f, false, false, false, false}));
+    const OwnStick diagonal = OwnButtonStick({.up = true, .right = true}, none, 0.5f);
+    REQUIRE(close_to(diagonal.x, diagonal.y));
+    REQUIRE(diagonal.x > 0.7f);
+    REQUIRE(diagonal.x < 0.71f);
+    REQUIRE((diagonal.up && diagonal.right && !diagonal.down && !diagonal.left));
+    REQUIRE(same(OwnButtonStick({.up = true, .down = true}, none, 0.5f), still));
+    REQUIRE(same(OwnButtonStick({.up = true, .left = true, .right = true}, none, 0.5f), up));
+
     // A pad's own stick: its owner's, all of it.
     const std::string pad_stick = "engine:sdl,port:0,guid:x,axis_x:0,axis_y:1";
-    REQUIRE_FALSE(StickKeyActs(players, 0, pad_stick, StickDirection::Up, true, 0));
-    REQUIRE(StickKeyActs(players, 1, pad_stick, StickDirection::Up, false, 0));
-    REQUIRE(OwnStickPosition(players, 0, pad_stick, 0.3f, 0.4f, 0) ==
-            std::pair<float, float>{0.0f, 0.0f});
-    // A direction turned the other way round is a new hold.
-    REQUIRE(NewHold(false, true, 0.0f, 1.0f, 0.0f, -1.0f));
+    REQUIRE_FALSE(StickKeyActs(players, 0, pad_stick, StickDirection::Up, 0));
+    REQUIRE(StickKeyActs(players, 1, pad_stick, StickDirection::Up, 0));
+    // A stick made from keys alone has no part on another player's pad.
+    const std::string own = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                            "modifier:engine$0keyboard$1code$016";
+    REQUIRE_FALSE(Channel::Players::AnyPart(OthersStickParts(players, 0, own, 0)));
+    REQUIRE(Channel::Players::AnyPart(theirs));
 }
 
 TEST_CASE("Disconnect and first free slot", "[channel][players]") {

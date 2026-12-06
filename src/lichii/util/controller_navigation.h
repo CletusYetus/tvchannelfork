@@ -2,7 +2,12 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
+#include <cstddef>
+#include <functional>
+#include <mutex>
+#include <optional>
 
 #include <QKeyEvent>
 #include <QObject>
@@ -39,6 +44,14 @@ public:
     /// that presses no Enter.
     static Settings::NativeButton::Values EnterButton(Core::HID::NpadStyleIndex type);
 
+    /// Where a record's stick points for the navigation, when that isn't the emulated stick: the
+    /// record in Settings::values.players (0 for player 1, 8 for the handheld) and the native
+    /// stick. Empty to use the emulated stick as it is. Called while an input engine delivers.
+    using StickReader = std::function<std::optional<Common::Input::StickStatus>(std::size_t record,
+                                                                                std::size_t stick)>;
+    /// Reads the records' sticks through `reader` from now on; none reads the emulated ones.
+    void SetStickReader(StickReader reader);
+
     /// The `input` TriggerKeyboardEventFrom gives for a key a stick sent: the native stick and the
     /// direction it is held in (0 up, 1 down, 2 left, 3 right, as
     /// Channel::Players::StickDirection).
@@ -50,9 +63,7 @@ signals:
     void TriggerKeyboardEvent(Qt::Key key);
     /// Sent with each TriggerKeyboardEvent, saying where the key came from: `input` is the
     /// native button, or StickInput for a stick; `records` has bit 0 set when player 1's record
-    /// held it and bit 1 when the handheld's did. For a stick, bit 2 or 3 is set when that
-    /// record's hold of the direction is new (Channel::Players::NewHold): not held before, nor
-    /// held on while the stick only changed length.
+    /// held it and bit 1 when the handheld's did.
     void TriggerKeyboardEventFrom(Qt::Key key, int input, int records);
 
 private:
@@ -67,11 +78,13 @@ private:
     bool ReadsPlayer1() const;
     bool ReadsHandheld(bool sticks) const;
 
+    StickReader stick_reader;
     Core::HID::ButtonValues button_values{};
-    Core::HID::SticksValues stick_values{};
     // Which records held each button (bit 0 player 1's, bit 1 the handheld's), for Send.
     std::array<int, Settings::NativeButton::NumButtons> button_records{};
-    // Player 1's and the handheld's sticks at the last update, for a new hold.
+    // Player 1's and the handheld's buttons and sticks at the last update, read or not: one a
+    // record already held when it came to be read isn't pressed.
+    std::array<std::array<bool, Settings::NativeButton::NumButtons>, 2> record_buttons{};
     std::array<Core::HID::SticksValues, 2> record_sticks{};
 
     int player1_callback_key{};

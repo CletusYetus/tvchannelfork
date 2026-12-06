@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -20,6 +21,7 @@
 #include "hid_core/hid_core.h"
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/dialog_keys.h"
+#include "lichii/channel/own_sticks.h"
 #include "lichii/channel/players.h"
 #include "lichii/channel/pointer_layer.h"
 #include "lichii/util/controller_navigation.h"
@@ -114,6 +116,12 @@ void PointerLayer::SetActive(bool new_active) {
 
 void PointerLayer::UpdateRunning() {
     const bool want = active && enabled_for && enabled_for();
+    // As often as the menu frame rate asks, but never slower than 30 times a second. Settings
+    // may change it while the layer runs.
+    const int interval = std::clamp(Theme::FrameMs(), PollMs, 33);
+    if (poll_timer.interval() != interval) {
+        poll_timer.setInterval(interval);
+    }
     if (running == want) {
         return;
     }
@@ -124,12 +132,12 @@ void PointerLayer::UpdateRunning() {
         last_poll = clock.elapsed();
         pads->Refresh();
         pad_refresh.start();
-        // As often as the menu frame rate asks, but never slower than 30 times a second.
-        poll_timer.setInterval(std::clamp(Theme::FrameMs(), PollMs, 33));
+        own_sticks = OwnSticks::Use();
         poll_timer.start();
     } else {
         poll_timer.stop();
         pad_refresh.stop();
+        own_sticks.reset();
         // The pads are let go, so their motion sensors go back to how the driver keeps them.
         pads->Clear();
         for (std::size_t i = 0; i < players.size(); ++i) {
@@ -385,7 +393,7 @@ bool PointerLayer::NavigationKeyOwned(int input, int records) {
         return true;
     }
     const auto& players = Settings::values.players.GetValue();
-    const auto own = [&](std::size_t record, bool new_hold) {
+    const auto own = [&](std::size_t record) {
         const auto& player = players[record];
         if (input < buttons) {
             return !Players::ReadsOthersPad(players, 0,
@@ -395,11 +403,10 @@ bool PointerLayer::NavigationKeyOwned(int input, int records) {
         // A stick's key: the direction that sent it (in StickDirection's order).
         const auto stick = static_cast<std::size_t>((input - buttons) / 4);
         const auto direction = static_cast<Players::StickDirection>((input - buttons) % 4);
-        return Players::StickKeyActs(players, 0, player.analogs[stick], direction, new_hold,
+        return Players::StickKeyActs(players, 0, player.analogs[stick], direction,
                                      Settings::NativeButton::A);
     };
-    return ((records & 1) != 0 && own(0, (records & 4) != 0)) ||
-           ((records & 2) != 0 && own(HandheldIndex, (records & 8) != 0));
+    return ((records & 1) != 0 && own(0)) || ((records & 2) != 0 && own(HandheldIndex));
 }
 
 void PointerLayer::Poll() {
@@ -410,6 +417,7 @@ void PointerLayer::Poll() {
     // in it waits behind that press, so the press acts on what was selected when it was made.
     polling = true;
     const auto done = qScopeGuard([this] { polling = false; });
+    OwnSticks::Refresh();
     const qint64 now = clock.elapsed();
     const float dt = std::clamp(static_cast<float>(now - last_poll) / 1000.0f, 0.001f, 0.05f);
     last_poll = now;
@@ -492,14 +500,16 @@ void PointerLayer::Poll() {
         in.gyro_seen = gyro.Length() > 1e-5f;
         in.yaw = gyro.elems[2];
         in.pitch = gyro.elems[0];
-        // A stick moves in the directions this player's own bindings move it: of a stick made
-        // from buttons, a direction on another player's controller is left out, and a modifier
-        // there doesn't change how far it moves.
+        // A stick moves as far as this player's own bindings move it (OwnSticks): one on
+        // another player's controller doesn't, and of a stick made from buttons, a direction or
+        // modifier there neither cancels nor shortens the rest.
         const auto sticks = controller->GetSticks();
         const auto own_stick = [&](const auto& stick, std::size_t analog) {
-            return Players::OwnStickPosition(
-                settings_players, i, record.analogs[analog], static_cast<float>(stick.x) / StickMax,
-                static_cast<float>(stick.y) / StickMax, Settings::NativeButton::A);
+            if (const auto own = OwnSticks::Read(feed, analog)) {
+                return std::pair{own->x, own->y};
+            }
+            return std::pair{static_cast<float>(stick.x) / StickMax,
+                             static_cast<float>(stick.y) / StickMax};
         };
         std::tie(in.left_x, in.left_y) = own_stick(sticks.left, Settings::NativeAnalog::LStick);
         std::tie(in.right_x, in.right_y) = own_stick(sticks.right, Settings::NativeAnalog::RStick);
@@ -615,7 +625,10 @@ void PointerLayer::Poll() {
         }
         const auto navigate = [&] {
             if (fresh || nav == 0) {
+                // A direction held when the pad took this slot waits to be let go: it doesn't
+                // repeat, and a new press moves at once.
                 player.nav_key = nav;
+                player.nav_next = std::numeric_limits<qint64>::max();
                 return;
             }
             if (nav != player.nav_key) {
@@ -700,20 +713,19 @@ void PointerLayer::Poll() {
         player.position = step.position;
         player.velocity = step.velocity;
 
-        // Hold the left stick in to bring the pointer back to the middle.
-        if (buttons & StickL) {
-            if (player.recentre_since < 0) {
-                player.recentre_since = now;
-            } else if (now - player.recentre_since >= RecentreHoldMs) {
-                player.position = Pointer::Centre(w, h);
-                player.velocity = {};
-                player.recentre_since = now + 1000000; // Once per hold.
-                player.last_motion = now;
-                player.visible = true;
-                Hover(i);
-            }
-        } else {
+        // Hold the left stick in to bring the pointer back to the middle: from a press of this
+        // player's, not from one held when the stick became theirs.
+        if ((buttons & StickL) == 0) {
             player.recentre_since = -1;
+        } else if ((pressed & StickL) != 0) {
+            player.recentre_since = now;
+        } else if (player.recentre_since >= 0 && now - player.recentre_since >= RecentreHoldMs) {
+            player.position = Pointer::Centre(w, h);
+            player.velocity = {};
+            player.recentre_since = now + 1000000; // Once per hold.
+            player.last_motion = now;
+            player.visible = true;
+            Hover(i);
         }
 
         if (moved > 0.4f && !nav_input) {

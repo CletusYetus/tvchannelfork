@@ -552,8 +552,7 @@ void GameList::UnloadController() {
 
 void GameList::ResetViewMode() {
     // The old window shows the list with its columns.
-    const auto mode = UISettings::ClassicWindow() ? Settings::GameListMode::TreeView
-                                                  : UISettings::values.game_list_mode.GetValue();
+    const auto mode = UISettings::EffectiveGameListMode();
     game_list_mode = mode;
     const bool view_focused = m_currentView && m_currentView->hasFocus();
     const QModelIndex selected = SelectedGame();
@@ -1212,6 +1211,14 @@ void GameList::AddGamePopup(Spotlight::Menu& context_menu, u64 program_id, const
     QAction* clear_favorites = add(*more, tr("Clear favourites"), u"star");
     clear_favorites->setVisible(!UISettings::values.favorited_ids.empty());
     connect(clear_favorites, &QAction::triggered, this, [this] {
+        if (UISettings::ClassicWindow()) {
+            // Basic's Favorites group holds a copy of each favourite: those go too.
+            const auto favorites = UISettings::values.favorited_ids;
+            for (const u64 favorite : favorites) {
+                item_model->ToggleFavorite(favorite);
+            }
+            ApplyFilter();
+        }
         UISettings::values.favorited_ids.clear();
         m_currentView->viewport()->update();
         emit SaveConfig();

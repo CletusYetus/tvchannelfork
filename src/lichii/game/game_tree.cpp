@@ -357,9 +357,10 @@ void GameTree::LoadInterfaceLayout() {
                                 UISettings::ClassicWindow() ? 840 : 540);
         header()->setSortIndicator(-1, Qt::AscendingOrder);
     }
-    if (!UISettings::ClassicWindow()) {
-        header()->setSectionResizeMode(GameListModel::COLUMN_NAME, QHeaderView::Stretch);
-    }
+    // Basic's name column is resized by hand, also when a Spotlight session saved it stretched.
+    header()->setSectionResizeMode(GameListModel::COLUMN_NAME, UISettings::ClassicWindow()
+                                                                   ? QHeaderView::Interactive
+                                                                   : QHeaderView::Stretch);
 }
 
 void GameTree::UpdateColumnVisibility() {

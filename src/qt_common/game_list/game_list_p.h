@@ -211,7 +211,7 @@ public:
 
             const auto& row1 = row_data.at(UISettings::values.row_1_text_id.GetValue());
             // don't show row 2 on grid view
-            switch (UISettings::values.game_list_mode.GetValue()) {
+            switch (UISettings::EffectiveGameListMode()) {
 
             case Settings::GameListMode::TreeView: {
                 const int row2_id = UISettings::values.row_2_text_id.GetValue();

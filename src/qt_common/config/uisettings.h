@@ -48,6 +48,9 @@ bool IsDarkTheme();
 /// the Lichii one. Decided once when Lichii starts, from the saved home screen.
 void SetClassicWindow(bool classic);
 bool ClassicWindow();
+// How the game list shows games: as the list in the old window, whatever Spotlight saved for
+// itself.
+Settings::GameListMode EffectiveGameListMode();
 
 struct ContextualShortcut {
     std::string keyseq;

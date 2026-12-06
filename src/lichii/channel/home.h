@@ -21,6 +21,7 @@
 #include <QWidget>
 
 #include "common/common_types.h"
+#include "common/settings_input.h"
 #include "lichii/channel/grid_math.h"
 
 class ControllerNavigation;
@@ -247,6 +248,8 @@ private:
     // What has the focus, as one number; a change plays the hover sound.
     qint64 FocusKey() const;
     void NoteFocus();
+    // Names what has the focus (a tile, an arrow, a button) for screen readers.
+    void Announce();
 
     GameList* games;
     const PlayTime::PlayTimeManager& playtime;
@@ -316,6 +319,9 @@ private:
     // Player 1's bindings as Lichii itself last set them: a controller it chose is replaced
     // when unplugged, while nobody changed them.
     std::vector<std::string> auto_bindings;
+    // A keyboard player 1's own keys while a pad Lichii gave them stands in for them, to come
+    // back when that pad is unplugged.
+    std::optional<Settings::PlayerInput> keys_before_pad;
     bool player_one_checked = false;
     qint64 last_focus_key = -1;
     Spotlight::WindowDragBar* drag_bar = nullptr;
@@ -356,9 +362,12 @@ protected:
 private:
     enum class Button { Play, Close, Settings, Back };
     QList<Button> Buttons() const;
+    QString Label(Button button) const;
     QRectF ButtonRect(int index) const;
     QRectF ScreenRect() const;
     void Press(int index);
+    // Names the game and the selected button for screen readers.
+    void Announce();
 
     Tile tile;
     bool suspended;

@@ -11,6 +11,7 @@
 #include "lichii/channel/canvas.h"
 #include "lichii/channel/channel_theme.h"
 #include "lichii/channel/motion.h"
+#include "lichii/channel/own_sticks.h"
 #include "lichii/channel/pause_overlay.h"
 #include "lichii/channel/pointer_layer.h"
 #include "lichii/channel/sounds.h"
@@ -27,6 +28,8 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
     setObjectName(QStringLiteral("channelPauseOverlay"));
     // Its pointer layer reads controllers too: one route each (see PointerLayer).
     navigation->SetConnectedOnly(true);
+    // Sticks as far as they move for player 1 (see OwnSticks).
+    navigation->SetStickReader(OwnSticks::ForNavigation());
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_DeleteOnClose);
     setFocusPolicy(Qt::StrongFocus);

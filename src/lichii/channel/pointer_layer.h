@@ -147,6 +147,7 @@ private:
     bool sending = false;  // Our own synthetic mouse events, which must not move player 1.
     bool polling = false;  // In Poll(): hover events are queued behind its presses (see Poll).
     Pointer::EmulationState state = Pointer::EmulationState::Stopped;
+    std::shared_ptr<void> own_sticks; // Keeps OwnSticks up to date while the layer runs.
 };
 
 } // namespace Channel

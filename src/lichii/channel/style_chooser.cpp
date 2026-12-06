@@ -13,6 +13,7 @@
 
 #include "lichii/channel/canvas.h"
 #include "lichii/channel/channel_theme.h"
+#include "lichii/channel/own_sticks.h"
 #include "lichii/channel/pointer_layer.h"
 #include "lichii/channel/style_chooser.h"
 #include "lichii/spotlight/theme.h"
@@ -172,6 +173,8 @@ StyleChooser::StyleChooser(Settings::LauncherStyle current, Core::HID::HIDCore& 
     setObjectName(QStringLiteral("channelStyleChooser"));
     // The window's pointer layer reads controllers here too: one route each (see PointerLayer).
     navigation->SetConnectedOnly(true);
+    // Sticks as far as they move for player 1 (see OwnSticks).
+    navigation->SetStickReader(OwnSticks::ForNavigation());
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);

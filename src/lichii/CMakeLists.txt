@@ -292,6 +292,7 @@ add_executable(lichii
     channel/game_state.h
     channel/grid_math.h
     channel/order.h
+    channel/own_sticks.cpp channel/own_sticks.h
     channel/path_case.h
     channel/dialog_keys.h
     channel/channel_art.cpp

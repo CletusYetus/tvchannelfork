@@ -314,74 +314,73 @@ bool ReadsOthersPad(const std::array<Player, N>& players, int player, std::strin
 // A direction of a stick, as the controller navigation reports which one sent a key.
 enum class StickDirection { Up, Down, Left, Right };
 
-// Whether a record's stick newly holds a direction: held now and not before, and not only
-// because the stick changed length in the same direction, as the modifier of a stick made from
-// buttons makes it, pressed or let go, across the threshold a direction is held at.
-inline bool NewHold(bool held_before, bool held, float x_before, float y_before, float x, float y) {
-    if (!held || held_before) {
-        return false;
-    }
-    const float length_before = std::hypot(x_before, y_before);
-    const float length = std::hypot(x, y);
-    if (length_before == 0.0f || length == 0.0f) {
-        return true;
-    }
-    const float cross = x_before * y - y_before * x;
-    const float dot = x_before * x + y_before * y;
-    return dot <= 0.0f || std::abs(cross) > 1e-3f * length_before * length;
-}
-
 // Whether a key a stick sent for `direction` acts for player `player`: the stick's binding for that
-// direction doesn't read another player's controller. While any part of a stick made from buttons
-// does, only a new hold of the direction counts (`new_hold`, see NewHold): not one held on while
-// another player's part changed, a direction or the modifier that scales the stick.
+// direction doesn't read another player's controller. The navigation moves a stick made from
+// buttons with a part there by this player's parts alone (OwnButtonStick), so another player's
+// part neither sends a key for this one nor holds one back.
 template <typename Player, std::size_t N>
 bool StickKeyActs(const std::array<Player, N>& players, int player, std::string_view stick,
-                  StickDirection direction, bool new_hold, std::size_t a) {
+                  StickDirection direction, std::size_t a) {
     if (!HasParam(stick, "engine", "analog_from_button")) {
         return !InputReadsOthersPad(players, player, stick, a);
     }
     const StickParts parts = OthersStickParts(players, player, stick, a);
-    const bool others_direction = direction == StickDirection::Up     ? parts.up
-                                  : direction == StickDirection::Down ? parts.down
-                                  : direction == StickDirection::Left ? parts.left
-                                                                      : parts.right;
-    if (others_direction) {
-        return false;
-    }
-    return new_hold || !(parts.up || parts.down || parts.left || parts.right || parts.modifier);
+    return !(direction == StickDirection::Up     ? parts.up
+             : direction == StickDirection::Down ? parts.down
+             : direction == StickDirection::Left ? parts.left
+                                                 : parts.right);
 }
 
-// Where a stick at (x, y) (each -1 to 1) points for player `player`: of a stick made from buttons,
-// the directions on another player's controller are left out and a modifier there doesn't scale
-// it; any other stick on another player's controller doesn't move.
-template <typename Player, std::size_t N>
-std::pair<float, float> OwnStickPosition(const std::array<Player, N>& players, int player,
-                                         std::string_view stick, float x, float y, std::size_t a) {
-    if (!HasParam(stick, "engine", "analog_from_button")) {
-        if (InputReadsOthersPad(players, player, stick, a)) {
-            return {0.0f, 0.0f};
-        }
-        return {x, y};
+// Whether any part of a stick made from buttons is set in `parts`.
+constexpr bool AnyPart(const StickParts& parts) {
+    return parts.up || parts.down || parts.left || parts.right || parts.modifier;
+}
+
+// How far the emulated stick made from buttons moves without its modifier.
+inline constexpr float ButtonStickRange = 32766.0f / 32767.0f;
+
+// A stick's position (each axis -1 to 1) and the directions it holds.
+struct OwnStick {
+    float x = 0.0f;
+    float y = 0.0f;
+    bool up = false;
+    bool down = false;
+    bool left = false;
+    bool right = false;
+};
+
+// Where a stick made from buttons points when only this player's parts move it: the directions and
+// modifier pressed (`pressed`) that aren't on another player's controller (`others`). It moves as
+// the emulated stick would with no other parts: opposite directions cancel, a diagonal points at
+// 45 degrees, it reaches ButtonStickRange or, with the modifier, `modifier_scale`, and it holds a
+// direction past half way.
+inline OwnStick OwnButtonStick(const StickParts& pressed, const StickParts& others,
+                               float modifier_scale) {
+    bool right = pressed.right && !others.right;
+    bool left = pressed.left && !others.left;
+    bool up = pressed.up && !others.up;
+    bool down = pressed.down && !others.down;
+    if (right && left) {
+        right = left = false;
     }
-    const StickParts parts = OthersStickParts(players, player, stick, a);
-    if (const float length = std::hypot(x, y); parts.modifier && length > 0.0f) {
-        x /= length;
-        y /= length;
+    if (up && down) {
+        up = down = false;
     }
-    if (parts.right) {
-        x = std::min(x, 0.0f);
+    OwnStick stick;
+    if (!(right || left || up || down)) {
+        return stick;
     }
-    if (parts.left) {
-        x = std::max(x, 0.0f);
+    float length = pressed.modifier && !others.modifier ? modifier_scale : ButtonStickRange;
+    if ((right || left) && (up || down)) {
+        length *= std::sqrt(0.5f);
     }
-    if (parts.up) {
-        y = std::min(y, 0.0f);
-    }
-    if (parts.down) {
-        y = std::max(y, 0.0f);
-    }
-    return {x, y};
+    stick.x = right ? length : left ? -length : 0.0f;
+    stick.y = up ? length : down ? -length : 0.0f;
+    stick.right = stick.x > 0.5f;
+    stick.left = stick.x < -0.5f;
+    stick.up = stick.y > 0.5f;
+    stick.down = stick.y < -0.5f;
+    return stick;
 }
 
 // Whether `record` acts for player `player` through any binding: one that is set and doesn't
@@ -445,7 +444,8 @@ std::string WithoutSharedParts(std::string_view stick, std::string_view keys,
 }
 
 // Replaces every binding of `player` that reads a game controller a binding of `other` reads too
-// with `make(kind, index)`; of a stick made from buttons, only the shared directions and modifier.
+// with `make(kind, index)`; of a stick made from buttons, only the shared directions and modifier,
+// which are dropped when the replacement has none of its own.
 // The player's other bindings (keys, or a controller `other` doesn't read) stay as they are.
 template <typename Player, typename Make>
 void ReplaceShared(Player& player, const Player& other, const Make& make) {
@@ -456,13 +456,22 @@ void ReplaceShared(Player& player, const Player& other, const Make& make) {
                 continue;
             }
             auto keys = make(kind, i);
-            // A stick made from buttons keeps the parts no one else reads.
-            if (HasParam(binding, "engine", "analog_from_button") &&
-                HasParam(keys, "engine", "analog_from_button")) {
-                binding = WithoutSharedParts(binding, keys, other);
-            } else {
+            if (!HasParam(binding, "engine", "analog_from_button")) {
                 binding = std::move(keys);
+                continue;
             }
+            // A stick made from buttons keeps the parts no one else reads. The shared ones take
+            // the replacement's parts, or go when it has none (unmapped, say).
+            const bool key_stick = HasParam(keys, "engine", "analog_from_button");
+            std::string kept =
+                WithoutSharedParts(binding, key_stick ? std::string_view{keys} : "", other);
+            const auto has_part = [&kept](std::string_view part) {
+                const std::string input = Unescape(ParamValue(kept, part));
+                return !input.empty() && input != "[empty]";
+            };
+            const bool any = has_part("up") || has_part("down") || has_part("left") ||
+                             has_part("right") || has_part("modifier");
+            binding = any ? std::move(kept) : std::move(keys);
         }
     };
     replace(player.buttons, BindingKind::Button);
