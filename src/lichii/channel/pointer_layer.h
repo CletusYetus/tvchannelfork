@@ -108,6 +108,9 @@ private:
     // (key 0) or sends the key, unless a dialog has opened over the window since; with no player
     // (-1), it sends the key to that dialog.
     void Act(int player, int key);
+    // Whether presses are taken now, as Poll() checks: an earlier press of the same poll may have
+    // started a game or left the page since.
+    bool TakesPresses() const;
     QWidget* TargetAt(QPointF position) const;
 
     Core::HID::HIDCore& hid_core;

@@ -235,7 +235,14 @@ void PointerLayer::SendMenuKey(int index, int key) {
     }
 }
 
+bool PointerLayer::TakesPresses() const {
+    return running && enabled_for && enabled_for();
+}
+
 void PointerLayer::Act(int index, int key) {
+    if (!TakesPresses()) {
+        return;
+    }
     if (index < 0) {
         SendKeyToDialog(window(), static_cast<Qt::Key>(key));
         return;
@@ -488,8 +495,14 @@ void PointerLayer::Poll() {
             player.visible = false;
             player.trail.clear();
             repaint = true;
-            QMetaObject::invokeMethod(this, [this, i, nav] { SendMenuKey(i, nav); },
-                                      Qt::QueuedConnection);
+            QMetaObject::invokeMethod(
+                this,
+                [this, i, nav] {
+                    if (TakesPresses()) {
+                        SendMenuKey(i, nav);
+                    }
+                },
+                Qt::QueuedConnection);
         };
 
         if (in_dialog && in.direct) {
