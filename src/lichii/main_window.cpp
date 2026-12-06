@@ -5242,7 +5242,9 @@ void MainWindow::HideFullscreen() {
 
 void MainWindow::RestoreWindowAfterReset() {
     // Reset to Defaults ran while the game was suspended (see RestoreUIState()). The game has
-    // left its fullscreen on the way out (OnShutdownBegin()).
+    // left its fullscreen on the way out (OnShutdownBegin()). As the reset does with no game
+    // suspended: the default geometry, then the one read from the reset settings.
+    SetDefaultUIGeometry();
     restoreGeometry(UISettings::values.geometry);
     if (isFullScreen()) {
         showNormal();
@@ -6504,7 +6506,11 @@ void MainWindow::OnConfigure() {
 
         InitializeRecentFileMenuActions();
 
-        SetDefaultUIGeometry();
+        // A suspended game keeps the window it is in: the default geometry comes with the rest
+        // once it closes (see RestoreWindowAfterReset()).
+        if (!game_suspended) {
+            SetDefaultUIGeometry();
+        }
         RestoreUIState();
     }
     InitializeHotkeys();
