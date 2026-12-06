@@ -534,11 +534,23 @@ void PicturePicker::Press(int card) {
     }
     Sounds::Click();
     if (card == 0) {
-        const QString path = QFileDialog::getOpenFileName(this, tr("Choose a picture"), QString{},
-                                                          Art::Filter());
-        if (!path.isEmpty()) {
-            emit Chosen(path);
+        if (findChild<QFileDialog*>(QString{}, Qt::FindDirectChildrenOnly) != nullptr) {
+            return;
         }
+        // Opened without waiting on it: a controller's press comes from the pointer layer's poll,
+        // which keeps running so the controller moves through the dialog and B cancels it. Qt's
+        // own dialog, since a native one doesn't take the keys sent to it.
+        auto* dialog = new QFileDialog(this, tr("Choose a picture"), QString{}, Art::Filter());
+        dialog->setOption(QFileDialog::DontUseNativeDialog);
+        dialog->setFileMode(QFileDialog::ExistingFile);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        // Queued: what is chosen may close this picker, the dialog's parent.
+        connect(dialog, &QFileDialog::fileSelected, this, [this](const QString& path) {
+            if (!path.isEmpty()) {
+                emit Chosen(path);
+            }
+        }, Qt::QueuedConnection);
+        dialog->open();
         return;
     }
     emit Chosen(thumbs[static_cast<std::size_t>(card - 1)].path);
