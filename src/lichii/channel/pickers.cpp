@@ -252,8 +252,11 @@ void TextEntry::keyPressEvent(QKeyEvent* event) {
         ChopCharacter(text);
         break;
     case Qt::Key_Escape:
-        Sounds::Click();
-        emit Cancelled();
+        // A held key's repeat backs out of nothing: the press itself may have closed a layer.
+        if (!event->isAutoRepeat()) {
+            Sounds::Click();
+            emit Cancelled();
+        }
         event->accept();
         return;
     default:
@@ -574,13 +577,18 @@ void PicturePicker::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        Press(selected);
+        if (!event->isAutoRepeat() && age.elapsed() >= OpenQuietMs) {
+            Press(selected);
+        }
         event->accept();
         return;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
-        Sounds::Click();
-        emit Cancelled();
+        // A held key's repeat backs out of nothing: the press itself may have closed a layer.
+        if (!event->isAutoRepeat()) {
+            Sounds::Click();
+            emit Cancelled();
+        }
         event->accept();
         return;
     default:
@@ -810,8 +818,11 @@ void DatePicker::keyPressEvent(QKeyEvent* event) {
         return;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
-        Sounds::Click();
-        emit Cancelled();
+        // A held key's repeat backs out of nothing: the press itself may have closed a layer.
+        if (!event->isAutoRepeat()) {
+            Sounds::Click();
+            emit Cancelled();
+        }
         event->accept();
         return;
     default:

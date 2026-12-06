@@ -917,6 +917,10 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
         break;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
+        // A held key's repeat backs out of nothing: the press itself may have closed a layer.
+        if (event->isAutoRepeat()) {
+            break;
+        }
         if (picked >= 0) {
             picked = -1;
         } else {

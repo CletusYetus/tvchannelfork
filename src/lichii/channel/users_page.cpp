@@ -567,8 +567,12 @@ void UsersPage::keyPressEvent(QKeyEvent* event) {
         break;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
-        Sounds::Click();
-        emit Closed();
+        // A held key's repeat backs out of nothing: the press itself may have closed a layer.
+        if (!event->isAutoRepeat()) {
+            Sounds::Click();
+            emit Closed();
+        }
+        event->accept();
         return;
     default:
         QWidget::keyPressEvent(event);

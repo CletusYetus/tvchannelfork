@@ -228,6 +228,10 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
         return;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
+        // A held key's repeat backs out of nothing: the press itself may have closed a layer.
+        if (event->isAutoRepeat()) {
+            break;
+        }
         if (confirming) {
             confirming = false;
             selected = 2;

@@ -1307,8 +1307,10 @@ bool Home::event(QEvent* event) {
         page = std::clamp(page, 0, std::max(0, PageCount() - 1));
         update();
     }
-    // Escape belongs to the open banner or panel, not to leaving full screen.
-    if (IsEscape(event) && (HasOverlay() || editing)) {
+    // Escape belongs to the open banner or panel, not to leaving full screen. So does the repeat of
+    // an Escape held after it closed one.
+    if (IsEscape(event) &&
+        (HasOverlay() || editing || static_cast<QKeyEvent*>(event)->isAutoRepeat())) {
         event->accept();
         return true;
     }
@@ -3036,8 +3038,11 @@ void Banner::keyPressEvent(QKeyEvent* event) {
         break;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
-        Sounds::Click();
-        emit BackRequested();
+        // A held key's repeat backs out of nothing: the press itself may have closed a layer.
+        if (!event->isAutoRepeat()) {
+            Sounds::Click();
+            emit BackRequested();
+        }
         break;
     default:
         QWidget::keyPressEvent(event);
@@ -3339,7 +3344,10 @@ void MultiplayerPanel::keyPressEvent(QKeyEvent* event) {
         break;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:
-        emit Closed();
+        // A held key's repeat backs out of nothing: the press itself may have closed a layer.
+        if (!event->isAutoRepeat()) {
+            emit Closed();
+        }
         break;
     case Qt::Key_Left:
     case Qt::Key_Right:
