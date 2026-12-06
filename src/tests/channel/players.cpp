@@ -198,6 +198,24 @@ TEST_CASE("Records that read the same controller through any binding share it",
     REQUIRE(pad_a.motions[0] == "engine:sdl,port:0,guid:y,motion:0");
     REQUIRE(OnKeyboard(pad_a, 0));
 
+    // A stick made from buttons with a direction on the held pad: the stick takes default keys.
+    // One made from keys alone stays.
+    const std::string pad_stick =
+        "engine:analog_from_button,up:engine$0sdl$1port$00$1guid$0x$1button$011,"
+        "down:engine$0keyboard$1code$083,modifier:engine$0keyboard$1code$016,modifier_scale:0.5";
+    const std::string key_stick = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                                  "down:engine$0keyboard$1code$083,modifier_scale:0.5";
+    Record sticks{{"engine:keyboard,code:65", "", ""}, {pad_stick, key_stick}, {""}};
+    REQUIRE(Channel::Players::UsesController(sticks, "x", "", "0"));
+    REQUIRE_FALSE(Channel::Players::UsesController(sticks, "x", "", "1"));
+    REQUIRE(Channel::Players::ReadsController(sticks));
+    REQUIRE(Channel::Players::SharesController(sticks, pad_x));
+    Channel::Players::ReplaceShared(sticks, pad_x, default_key);
+    REQUIRE(sticks.analogs[0] == "engine:keyboard,code:200");
+    REQUIRE(sticks.analogs[1] == key_stick);
+    REQUIRE_FALSE(Channel::Players::SharesController(sticks, pad_x));
+    REQUIRE(Channel::Players::Unescape("a$0b$1c$2d$3") == "a:b,c$d$3");
+
     // Cleared instead, nothing reads the pad any more.
     Record cleared{{"engine:sdl,port:0,guid:x,button:0", "", ""}, {"", ""}, {""}};
     Channel::Players::ReplaceShared(cleared, pad_x,

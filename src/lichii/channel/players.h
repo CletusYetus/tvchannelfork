@@ -120,6 +120,37 @@ constexpr bool IsPadBinding(std::string_view binding) {
     return HasParam(binding, "engine", "sdl") || HasParam(binding, "engine", "joycon");
 }
 
+// A binding nested in another as a parameter value, with ParamPackage's escapes undone: "$0" is
+// ':', "$1" is ',' and "$2" is '$'.
+inline std::string Unescape(std::string_view value) {
+    std::string out;
+    out.reserve(value.size());
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const char next = i + 1 < value.size() ? value[i + 1] : '\0';
+        if (value[i] == '$' && next >= '0' && next <= '2') {
+            out += next == '0' ? ':' : next == '1' ? ',' : '$';
+            ++i;
+        } else {
+            out += value[i];
+        }
+    }
+    return out;
+}
+
+// Whether `reads` holds for a binding or, for a stick made from buttons ("analog_from_button", as
+// Settings > Controls maps a stick to buttons), for any of its directions or its modifier.
+template <typename Reads>
+bool AnyInput(std::string_view binding, const Reads& reads) {
+    if (!HasParam(binding, "engine", "analog_from_button")) {
+        return reads(binding);
+    }
+    constexpr std::array<std::string_view, 5> parts{"up", "down", "left", "right", "modifier"};
+    return std::any_of(parts.begin(), parts.end(), [&](std::string_view part) {
+        const std::string input = Unescape(ParamValue(binding, part));
+        return reads(std::string_view{input});
+    });
+}
+
 // Whether any binding of a player record (buttons, sticks, motion) reads the game controller with
 // this guid and port through SDL or the Joy-Con driver. Either Joy-Con of a pair counts: the
 // drivers list a pair as one device with the second Joy-Con's guid as `guid2`, on the same port,
@@ -128,9 +159,11 @@ template <typename Player>
 bool UsesController(const Player& player, std::string_view guid, std::string_view guid2,
                     std::string_view port) {
     const auto uses = [&](const std::string& binding) {
-        return IsPadBinding(binding) && HasParam(binding, "port", port) &&
-               (HasParam(binding, "guid", guid) ||
-                (!guid2.empty() && HasParam(binding, "guid", guid2)));
+        return AnyInput(binding, [&](std::string_view input) {
+            return IsPadBinding(input) && HasParam(input, "port", port) &&
+                   (HasParam(input, "guid", guid) ||
+                    (!guid2.empty() && HasParam(input, "guid", guid2)));
+        });
     };
     return std::any_of(player.buttons.begin(), player.buttons.end(), uses) ||
            std::any_of(player.analogs.begin(), player.analogs.end(), uses) ||
@@ -140,7 +173,7 @@ bool UsesController(const Player& player, std::string_view guid, std::string_vie
 // Whether any binding of a player record reads a game controller.
 template <typename Player>
 bool ReadsController(const Player& player) {
-    const auto pad = [](const std::string& binding) { return IsPadBinding(binding); };
+    const auto pad = [](const std::string& binding) { return AnyInput(binding, IsPadBinding); };
     return std::any_of(player.buttons.begin(), player.buttons.end(), pad) ||
            std::any_of(player.analogs.begin(), player.analogs.end(), pad) ||
            std::any_of(player.motions.begin(), player.motions.end(), pad);
@@ -173,12 +206,21 @@ bool OnKeyboard(const Player& player, std::size_t a) {
            std::any_of(player.buttons.begin(), player.buttons.end(), key);
 }
 
+// Whether a binding reads a game controller (itself, or a direction of a stick made from buttons)
+// that a binding of `other` reads too.
+template <typename Player>
+bool ReadsSharedPad(std::string_view binding, const Player& other) {
+    return AnyInput(binding, [&other](std::string_view input) {
+        return IsPadBinding(input) &&
+               UsesController(other, ParamValue(input, "guid"), {}, ParamValue(input, "port"));
+    });
+}
+
 // Whether a binding of `player` reads a game controller that a binding of `other` reads too.
 template <typename Player>
 bool SharesController(const Player& player, const Player& other) {
     const auto shared = [&other](const std::string& binding) {
-        return IsPadBinding(binding) && UsesController(other, ParamValue(binding, "guid"), {},
-                                                       ParamValue(binding, "port"));
+        return ReadsSharedPad(binding, other);
     };
     return std::any_of(player.buttons.begin(), player.buttons.end(), shared) ||
            std::any_of(player.analogs.begin(), player.analogs.end(), shared) ||
@@ -196,8 +238,7 @@ void ReplaceShared(Player& player, const Player& other, const Make& make) {
     const auto replace = [&](auto& bindings, BindingKind kind) {
         for (std::size_t i = 0; i < bindings.size(); ++i) {
             auto& binding = bindings[i];
-            if (IsPadBinding(binding) && UsesController(other, ParamValue(binding, "guid"), {},
-                                                        ParamValue(binding, "port"))) {
+            if (ReadsSharedPad(binding, other)) {
                 binding = make(kind, i);
             }
         }

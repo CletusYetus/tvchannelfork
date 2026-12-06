@@ -962,7 +962,17 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     }
 }
 
+struct MainWindow::PauseFrameTarget {
+    std::mutex mutex;
+    MainWindow* window = nullptr;
+};
+
 MainWindow::~MainWindow() {
+    // A pause frame still on its way no longer reaches this window.
+    if (pause_frame_target) {
+        const std::scoped_lock<std::mutex> lock{pause_frame_target->mutex};
+        pause_frame_target->window = nullptr;
+    }
     // The Channel widgets read controllers through input devices of their own. They go first,
     // while the input engines are up: the render window shuts those down when it is deleted.
     delete pause_overlay.data();
@@ -2077,8 +2087,15 @@ void MainWindow::RestoreUIState() {
 
     game_list->LoadInterfaceLayout();
 
-    ui->action_Single_Window_Mode->setChecked(UISettings::values.single_window_mode.GetValue());
-    ToggleWindowMode();
+    if (game_suspended) {
+        // A suspended game keeps the window it is in (see SetChannelGameState()): this mode is
+        // applied once it closes.
+        window_mode_pending = true;
+    } else {
+        ui->action_Single_Window_Mode->setChecked(
+            UISettings::values.single_window_mode.GetValue());
+        ToggleWindowMode();
+    }
 
     ui->action_Fullscreen->setChecked(UISettings::values.fullscreen.GetValue());
     ui->action_Preserve_Window_Size->setChecked(UISettings::values.preserve_window_size.GetValue());
@@ -3585,7 +3602,8 @@ void MainWindow::OnEmulationStopped() {
     emulation_running = false;
     game_paused = false;
     if (game_suspended) {
-        Settings::values.audio_muted = audio_muted_before_suspend;
+        // Settings may be open over the game, showing the player's Mute in the setting already.
+        Settings::values.audio_muted = PlayerMuted();
     }
     game_suspended = false;
     SetChannelGameState(static_cast<int>(Channel::GameState::State::Stopped));
@@ -5185,6 +5203,7 @@ void MainWindow::HideFullscreen() {
 }
 
 void MainWindow::ToggleWindowMode() {
+    window_mode_pending = false;
     if (ui->action_Single_Window_Mode->isChecked()) {
         // Render in the main window...
         render_window->BackupGeometry();
@@ -5509,7 +5528,7 @@ void MainWindow::InitializeClassicStatusBar() {
     connect(classic_status->volume, &QPushButton::customContextMenuRequested, this,
             [this](const QPoint& point) {
                 QMenu menu;
-                menu.addAction(Settings::values.audio_muted ? tr("Unmute") : tr("Mute"), this,
+                menu.addAction(PlayerMuted() ? tr("Unmute") : tr("Mute"), this,
                                [this] { OnMute(); });
                 menu.addAction(tr("Reset Volume"), this, [this] {
                     Settings::values.volume.SetValue(100);
@@ -5568,7 +5587,7 @@ void MainWindow::RefreshClassicStatusBar() {
                                     ? tr("NO AA")
                                     : text(ConfigurationShared::anti_aliasing_texts_map, aa).toUpper());
     classic_status->aa->setChecked(true);
-    const bool muted = Settings::values.audio_muted.GetValue();
+    const bool muted = PlayerMuted();
     classic_status->volume->setChecked(!muted);
     classic_status->volume->setText(
         muted ? tr("VOLUME: MUTE")
@@ -5683,6 +5702,12 @@ void MainWindow::SetChannelGameState(int state) {
             channel_home->SetSuspended({}, {});
             channel_home->SetCurrentGame({});
         }
+        if (window_mode_pending) {
+            // Reset to Defaults ran while the game was suspended (see RestoreUIState()).
+            ui->action_Single_Window_Mode->setChecked(
+                UISettings::values.single_window_mode.GetValue());
+            ToggleWindowMode();
+        }
         // A home screen change made while the game was open applies now.
         QTimer::singleShot(0, this, [this] {
             if (!emulation_running && SavedLauncherStyle() != active_launcher_style &&
@@ -5774,13 +5799,23 @@ void MainWindow::OpenPauseOverlay() {
     const QSize size(static_cast<int>(layout.width), static_cast<int>(layout.height));
     pause_frame_buffer = QImage(size, QImage::Format_RGB32);
     const quint64 request = ++pause_frame_request;
+    if (!pause_frame_target) {
+        pause_frame_target = std::make_shared<PauseFrameTarget>();
+        pause_frame_target->window = this;
+    }
     renderer.RequestScreenshot(
         pause_frame_buffer.bits(),
-        [this, request](bool invert_y) {
-            // Called on a thread of the renderer's; the overlay opens on this window's own.
+        [target = pause_frame_target, request](bool invert_y) {
+            // Called on a thread of the renderer's, which can run after this window is gone; the
+            // overlay opens on the window's own thread.
+            const std::scoped_lock<std::mutex> lock{target->mutex};
+            MainWindow* window = target->window;
+            if (window == nullptr) {
+                return;
+            }
             const quint64 flipped = invert_y ? 1 : 0;
             QMetaObject::invokeMethod(
-                this, [this, request, flipped] { OnPauseFrame(request, flipped != 0); },
+                window, [window, request, flipped] { window->OnPauseFrame(request, flipped != 0); },
                 Qt::QueuedConnection);
         },
         layout);
@@ -5961,7 +5996,7 @@ void MainWindow::SaveConfigKeepingMute() {
     // A suspended game is muted by Lichii, not by the player: the saved setting stays theirs.
     const bool muted = Settings::values.audio_muted.GetValue();
     if (game_suspended) {
-        Settings::values.audio_muted = audio_muted_before_suspend;
+        Settings::values.audio_muted = PlayerMuted();
     }
     config->SaveAllValues();
     Settings::values.audio_muted = muted;
@@ -6234,8 +6269,10 @@ void MainWindow::OnConfigure() {
     // own Mute, and the game is muted again afterwards.
     if (game_suspended) {
         Settings::values.audio_muted = audio_muted_before_suspend;
+        mute_exposed = true;
     }
     const auto mute_suspended = qScopeGuard([this] {
+        mute_exposed = false;
         if (game_suspended) {
             audio_muted_before_suspend = Settings::values.audio_muted.GetValue();
             Settings::values.audio_muted = true;
@@ -6544,24 +6581,29 @@ void MainWindow::OnToggleGpuAccuracy() {
     UpdateGPUAccuracyButton();
 }
 
-void MainWindow::OnMute() {
-    // A suspended game stays muted by Lichii: the key changes the player's own Mute, which the
-    // game gets back when it resumes (as Settings does, see OnConfigure()).
-    if (game_suspended) {
-        audio_muted_before_suspend = !audio_muted_before_suspend;
+bool MainWindow::PlayerMuted() const {
+    // A suspended game stays muted by Lichii and gets the player's Mute back when it resumes,
+    // except while Settings shows that Mute in the setting itself.
+    return game_suspended && !mute_exposed ? audio_muted_before_suspend
+                                           : Settings::values.audio_muted.GetValue();
+}
+
+void MainWindow::SetPlayerMuted(bool muted) {
+    if (game_suspended && !mute_exposed) {
+        audio_muted_before_suspend = muted;
     } else {
-        Settings::values.audio_muted = !Settings::values.audio_muted;
+        Settings::values.audio_muted = muted;
     }
+}
+
+void MainWindow::OnMute() {
+    // A suspended game stays muted by Lichii: the key changes the player's own Mute.
+    SetPlayerMuted(!PlayerMuted());
     UpdateVolumeUI();
 }
 
 void MainWindow::Unmute() {
-    // As OnMute(): a suspended game is unmuted when it resumes.
-    if (game_suspended) {
-        audio_muted_before_suspend = false;
-    } else {
-        Settings::values.audio_muted = false;
-    }
+    SetPlayerMuted(false);
 }
 
 void MainWindow::OnDecreaseVolume() {
@@ -8694,7 +8736,7 @@ void MainWindow::UpdateFrameGenButton() {
 
 void MainWindow::UpdateVolumeUI() {
     const int value = Settings::values.volume.GetValue();
-    const bool muted = Settings::values.audio_muted.GetValue();
+    const bool muted = PlayerMuted();
     const QSignalBlocker blocker(volume_slider);
     volume_slider->setValue(value);
     mute_action->setText(muted ? tr("Unmute") : tr("Mute"));
@@ -8723,7 +8765,9 @@ void MainWindow::UpdateUISettings() {
         UISettings::values.renderwindow_geometry = render_window->saveGeometry();
     }
     UISettings::values.state = saveState();
-    UISettings::values.single_window_mode = ui->action_Single_Window_Mode->isChecked();
+    if (!window_mode_pending) {
+        UISettings::values.single_window_mode = ui->action_Single_Window_Mode->isChecked();
+    }
     UISettings::values.fullscreen = ui->action_Fullscreen->isChecked();
     UISettings::values.show_status_bar = ui->action_Show_Status_Bar->isChecked();
     UISettings::values.show_perf_overlay = ui->action_Show_Performance_Overlay->isChecked();

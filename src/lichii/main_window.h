@@ -593,6 +593,9 @@ private:
     void UpdateFrameGenButton();
 
     void UpdateVolumeUI();
+    // The player's own Mute, which Lichii's mute of a suspended game leaves alone.
+    bool PlayerMuted() const;
+    void SetPlayerMuted(bool muted);
     void UpdateStatusBar();
     void UpdateOnlineSpeedLock();
     void ToggleInGameMenu();
@@ -683,7 +686,17 @@ private:
     QImage pause_frame_buffer;
     quint64 pause_frame_request = 0;
     QTimer pause_frame_wait;
+    // A pause frame's callback runs on a thread of the renderer's and can come after this window
+    // is gone: it reaches the window only through this (see OpenPauseOverlay()).
+    struct PauseFrameTarget;
+    std::shared_ptr<PauseFrameTarget> pause_frame_target;
     bool audio_muted_before_suspend = false;
+    // Settings is open over a suspended game and shows the player's own Mute in the setting itself
+    // (see OnConfigure()).
+    bool mute_exposed = false;
+    // Reset to Defaults ran while a game was suspended: the game keeps its window, and the Single
+    // Window Mode read then is applied once it closes (see RestoreUIState()).
+    bool window_mode_pending = false;
     Settings::LauncherStyle active_launcher_style{Settings::LauncherStyle::Spotlight};
     // A home screen chosen while the window is open that needs the other window (Basic's old
     // window, or the Lichii window for the rest): it is shown after a restart, since the
