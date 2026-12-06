@@ -81,6 +81,17 @@ std::string KeyOf(const Common::ParamPackage& device) {
 
 PadReader::PadReader(InputCommon::InputSubsystem* input_) : input(input_) {}
 
+const PadReader::Pad* PadReader::PairOf(const Pad& pad, const std::vector<Pad>& pads) {
+    if (!pad.guid2.empty()) {
+        return nullptr;
+    }
+    const auto it = std::find_if(pads.begin(), pads.end(), [&](const Pad& pair) {
+        return !pair.guid2.empty() && pair.port == pad.port &&
+               (pair.guid == pad.guid || pair.guid2 == pad.guid);
+    });
+    return it == pads.end() ? nullptr : &*it;
+}
+
 PadReader::~PadReader() {
     // Drop the inputs before the states their callbacks write to.
     for (auto& device : devices) {
@@ -122,6 +133,7 @@ void PadReader::Refresh() {
         auto device = std::make_unique<Device>();
         Device* state = device.get();
         state->pad.guid = params.Get("guid", "");
+        state->pad.guid2 = params.Get("guid2", "");
         state->pad.port = params.Get("port", 0);
         state->pad.params = params.Serialize();
 

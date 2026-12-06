@@ -47,6 +47,19 @@ TEST_CASE("Starting another game while one is suspended asks first", "[channel][
     // Without a suspended game it just starts.
     REQUIRE(Transition(State::Stopped, Event::StartOther).state == State::Running);
     REQUIRE_FALSE(Transition(State::Stopped, Event::StartOther).ask_to_switch);
+    REQUIRE_FALSE(ConfirmSwitch(State::Stopped).stop_current);
+}
+
+TEST_CASE("A game running in its own window is asked about too", "[channel][game_state]") {
+    // The home stays visible behind a game in its own window, so a tile can be chosen there.
+    for (const auto state : {State::Running, State::Paused}) {
+        const auto ask = Transition(state, Event::StartOther);
+        REQUIRE(ask.state == state);
+        REQUIRE(ask.ask_to_switch);
+        REQUIRE_FALSE(ask.stop_current);
+        REQUIRE(ConfirmSwitch(state).stop_current);
+        REQUIRE(ConfirmSwitch(state).state == State::Running);
+    }
 }
 
 TEST_CASE("A game that quits by itself always lands on Stopped", "[channel][game_state]") {

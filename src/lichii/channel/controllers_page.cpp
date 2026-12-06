@@ -739,28 +739,30 @@ void ControllersPage::PollPads() {
     // A page fading out after Done takes no more joins (it has no focus policy by then).
     const bool allowed = editable && isVisible() && focusPolicy() != Qt::NoFocus &&
                          window()->isActiveWindow();
-    for (const auto& pad : pads->Snapshot()) {
-        const std::string key = pad.guid + '|' + std::to_string(pad.port);
+    // Any binding counts: the other Joy-Con of a pair, or motion read from a second controller.
+    const auto used = [&players](const PadReader::Pad& pad) {
+        const std::string port = std::to_string(pad.port);
+        return std::any_of(players.begin(), players.end(), [&](const auto& player) {
+            return player.connected &&
+                   Players::UsesController(player, pad.guid, pad.guid2, port);
+        });
+    };
+    const auto snapshot = pads->Snapshot();
+    for (const auto& pad : snapshot) {
+        // A Joy-Con pair is listed besides each of its Joy-Cons, on the same guid and port as one.
+        const std::string key = pad.guid + '|' + pad.guid2 + '|' + std::to_string(pad.port);
         const u64 before = pad_buttons.contains(key) ? pad_buttons[key] : pad.buttons;
         pad_buttons[key] = pad.buttons;
         const u64 pressed = pad.buttons & ~before;
-        if (!pads_primed || pressed == 0 || !allowed || pad.params.empty()) {
+        if (!pads_primed || pressed == 0 || !allowed || pad.params.empty() || used(pad)) {
             continue;
         }
-        bool used = false;
-        for (const auto& player : players) {
-            const Common::ParamPackage a(player.buttons[Settings::NativeButton::A]);
-            const std::string engine = a.Get("engine", "");
-            if (player.connected && (engine == "sdl" || engine == "joycon") &&
-                a.Get("guid", "") == pad.guid && a.Get("port", 0) == pad.port) {
-                used = true;
-                break;
-            }
+        // A Joy-Con of a free pair joins as the pair, which reads the same press.
+        if (const auto* pair = PadReader::PairOf(pad, snapshot); pair != nullptr && !used(*pair)) {
+            continue;
         }
-        if (!used) {
-            // `players` is the live list, so the next pad is checked against the new player.
-            Join(pad.params);
-        }
+        // `players` is the live list, so the next pad is checked against the new player.
+        Join(pad.params);
     }
     pads_primed = true;
 }

@@ -26,6 +26,7 @@ class PadReader {
 public:
     struct Pad {
         std::string guid;
+        std::string guid2; // A Joy-Con pair: the second Joy-Con's guid. Empty otherwise.
         int port = 0;
         std::string params; // The device as the input subsystem lists it, serialized.
         bool has_gyro = false;
@@ -43,6 +44,10 @@ public:
     // Lets go of every controller; Refresh finds them again.
     void Clear();
     std::vector<Pad> Snapshot() const;
+
+    // The pair device in `pads` that holds `pad` when `pad` is one Joy-Con of a listed pair, or
+    // nullptr.
+    static const Pad* PairOf(const Pad& pad, const std::vector<Pad>& pads);
 
 private:
     struct Device;

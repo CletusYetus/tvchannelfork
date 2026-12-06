@@ -84,6 +84,40 @@ constexpr int OwnerOf(const std::array<Player, N>& players, const Maps& maps) {
     return -1;
 }
 
+// Whether a serialized binding ("engine:sdl,port:0,guid:abc,button:1") holds `key` with exactly
+// `value`.
+constexpr bool HasParam(std::string_view binding, std::string_view key, std::string_view value) {
+    std::size_t start = 0;
+    while (start <= binding.size()) {
+        const std::size_t end = std::min(binding.find(',', start), binding.size());
+        const std::string_view part = binding.substr(start, end - start);
+        if (part.size() == key.size() + 1 + value.size() && part.substr(0, key.size()) == key &&
+            part[key.size()] == ':' && part.substr(key.size() + 1) == value) {
+            return true;
+        }
+        start = end + 1;
+    }
+    return false;
+}
+
+// Whether any binding of a player record (buttons, sticks, motion) reads the game controller with
+// this guid and port through SDL or the Joy-Con driver. Either Joy-Con of a pair counts: the
+// drivers list a pair as one device with the second Joy-Con's guid as `guid2`, on the same port,
+// besides each Joy-Con on its own.
+template <typename Player>
+bool UsesController(const Player& player, std::string_view guid, std::string_view guid2,
+                    std::string_view port) {
+    const auto uses = [&](const std::string& binding) {
+        return (HasParam(binding, "engine", "sdl") || HasParam(binding, "engine", "joycon")) &&
+               HasParam(binding, "port", port) &&
+               (HasParam(binding, "guid", guid) ||
+                (!guid2.empty() && HasParam(binding, "guid", guid2)));
+    };
+    return std::any_of(player.buttons.begin(), player.buttons.end(), uses) ||
+           std::any_of(player.analogs.begin(), player.analogs.end(), uses) ||
+           std::any_of(player.motions.begin(), player.motions.end(), uses);
+}
+
 // A binding (a serialized parameter list such as "engine:sdl,port:0,button:1") as a value, so
 // two that mean the same compare equal: empty however it is written ("" or "[empty]"), and its
 // parameters in one order whatever order they were saved in. Escaped separators stay escaped.

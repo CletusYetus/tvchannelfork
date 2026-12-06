@@ -5014,9 +5014,10 @@ bool MainWindow::HomeOwnsFullscreen() const {
     if (game_suspended) {
         return !ui->action_Single_Window_Mode->isChecked();
     }
-    // A home made fullscreen before the other home screens were turned off can still leave it.
-    return !emulation_running &&
-           (UISettings::values.alternate_home_screens.GetValue() || home_fullscreen);
+    // A home made fullscreen before the other home screens were turned off can still leave it,
+    // and only leave it.
+    return !emulation_running && (UISettings::values.alternate_home_screens.GetValue() ||
+                                  (home_fullscreen && HomeLooksFullscreen()));
 }
 
 void MainWindow::ToggleFullscreen() {
@@ -5926,11 +5927,12 @@ void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
         OnGameListLoadFile(path, program_id);
         return;
     }
-    // Checked before the suspended game closes, which it then doesn't.
+    // Checked before the open game closes, which it then doesn't.
     if (BootHeldBack(path)) {
         return;
     }
-    // Only one game runs at a time.
+    // Only one game runs at a time. A game in a window of its own leaves the home usable behind
+    // it, so it is asked about as a suspended one is.
     QString next_title = QFileInfo(path).completeBaseName();
     if (Spotlight::ConfirmDialog(this, tr("Switch games"),
                                  tr("Close %1 and start %2?").arg(current_game_title, next_title),
@@ -5939,8 +5941,18 @@ void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
         !ConfirmLockedExit()) {
         return;
     }
-    if (ConfirmSwitch(State::Suspended).stop_current) {
-        Settings::values.audio_muted = audio_muted_before_suspend;
+    // A running game may have ended or begun to exit while it asked.
+    if (GameExiting()) {
+        return;
+    }
+    if (!emulation_running) {
+        OnGameListLoadFile(path, program_id);
+        return;
+    }
+    if (ConfirmSwitch(static_cast<State>(channel_game_state)).stop_current) {
+        if (game_suspended) {
+            Settings::values.audio_muted = audio_muted_before_suspend;
+        }
         game_suspended = false;
         ShutdownGame(tr("%1 starts when this finishes").arg(next_title));
         OnGameListLoadFile(path, program_id);

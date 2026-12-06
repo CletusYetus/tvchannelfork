@@ -272,6 +272,24 @@ int OwnerOf(const std::array<Settings::PlayerInput, 10>& players, const std::str
     });
 }
 
+// The owner of a directly read pad. A record whose A button reads it comes first. Then one that
+// reads it through another binding: the other Joy-Con of a pair, or motion from a second
+// controller.
+int OwnerOf(const std::array<Settings::PlayerInput, 10>& players, const PadReader::Pad& pad) {
+    if (const int owner = OwnerOf(players, pad.guid, pad.port); owner >= 0) {
+        return owner;
+    }
+    if (!pad.guid2.empty()) {
+        if (const int owner = OwnerOf(players, pad.guid2, pad.port); owner >= 0) {
+            return owner;
+        }
+    }
+    const std::string port = std::to_string(pad.port);
+    return Players::OwnerOf(players, [&](const Settings::PlayerInput& player) {
+        return Players::UsesController(player, pad.guid, pad.guid2, port);
+    });
+}
+
 // Whether a record's controller acts for `player`: one owned by an earlier player doesn't.
 bool OwnsItsController(const std::array<Settings::PlayerInput, 10>& players,
                        const Settings::PlayerInput& record, int player) {
@@ -354,8 +372,14 @@ void PointerLayer::Poll() {
     // its owner its gyro when the mapping has none (motion on keys, say); any other takes the
     // first free player.
     std::array<bool, MaxPlayers> taken{};
-    for (const auto& pad : pads->Snapshot()) {
-        int slot = OwnerOf(settings_players, pad.guid, pad.port);
+    const auto snapshot = pads->Snapshot();
+    for (const auto& pad : snapshot) {
+        int slot = OwnerOf(settings_players, pad);
+        // A free Joy-Con pair is read once, as the pair: not again Joy-Con by Joy-Con.
+        if (const auto* pair = PadReader::PairOf(pad, snapshot);
+            slot < 0 && pair != nullptr && OwnerOf(settings_players, *pair) < 0) {
+            continue;
+        }
         if (slot >= 0) {
             Input& in = inputs[static_cast<std::size_t>(slot)];
             if (!in.gyro_seen && pad.has_gyro) {
@@ -379,7 +403,7 @@ void PointerLayer::Poll() {
         taken[s] = true;
         inputs[s] = Input{true,       true,        pad.buttons,  pad.has_gyro, pad.yaw,
                           pad.pitch,  pad.left_x,  pad.left_y,   pad.right_x,  pad.right_y};
-        inputs[s].source = "pad:" + pad.guid + ":" + std::to_string(pad.port);
+        inputs[s].source = "pad:" + pad.guid + ":" + pad.guid2 + ":" + std::to_string(pad.port);
     }
 
     for (int i = 0; i < MaxPlayers; ++i) {

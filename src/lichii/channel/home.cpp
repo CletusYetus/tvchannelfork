@@ -2201,12 +2201,28 @@ void Home::CheckPlayerOne() {
         return a.Get("engine", "") == pad.Get("engine", "") &&
                a.Get("guid", "") == pad.Get("guid", "") && a.Get("port", 0) == pad.Get("port", 0);
     };
+    // Any binding counts: the other Joy-Con of a pair, or motion read from a second controller.
+    const auto used = [&players](const Common::ParamPackage& pad) {
+        const std::string guid = pad.Get("guid", "");
+        const std::string guid2 = pad.Get("guid2", "");
+        const std::string port = std::to_string(pad.Get("port", 0));
+        return std::any_of(players.begin(), players.end(), [&](const auto& player) {
+            return player.connected && Players::UsesController(player, guid, guid2, port);
+        });
+    };
+    // The drivers list a Joy-Con pair (with the second Joy-Con as guid2) besides each Joy-Con: a
+    // free pair is taken whole.
+    const auto in_free_pair = [&](const Common::ParamPackage& pad) {
+        return !pad.Has("guid2") && std::any_of(pads.begin(), pads.end(), [&](const auto& pair) {
+                   return pair.Has("guid2") && pair.Get("port", 0) == pad.Get("port", 0) &&
+                          (pair.Get("guid", "") == pad.Get("guid", "") ||
+                           pair.Get("guid2", "") == pad.Get("guid", "")) &&
+                          !used(pair);
+               });
+    };
     const Common::ParamPackage* free_pad = nullptr;
     for (const auto& pad : pads) {
-        const bool used = std::any_of(players.begin(), players.end(), [&](const auto& player) {
-            return player.connected && uses(player, pad);
-        });
-        if (!used) {
+        if (!used(pad) && !in_free_pair(pad)) {
             free_pad = &pad;
             break;
         }

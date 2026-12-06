@@ -89,6 +89,36 @@ TEST_CASE("A controller acts for the first connected record that maps it", "[cha
     REQUIRE(Channel::Players::OwnerOf(players, maps("other")) == -1);
 }
 
+TEST_CASE("Any binding names the controllers a record reads", "[channel][players]") {
+    using Channel::Players::HasParam;
+    using Channel::Players::UsesController;
+    REQUIRE(HasParam("engine:sdl,port:0,guid:abc,button:1", "guid", "abc"));
+    REQUIRE(HasParam("engine:sdl,port:0,guid:abc,button:1", "button", "1"));
+    REQUIRE_FALSE(HasParam("engine:sdl,port:0,guid:abcd,button:1", "guid", "abc"));
+    REQUIRE_FALSE(HasParam("engine:sdl,port:10,guid:abc", "port", "1"));
+    REQUIRE_FALSE(HasParam("", "engine", "sdl"));
+
+    struct Record {
+        std::array<std::string, 3> buttons;
+        std::array<std::string, 2> analogs;
+        std::array<std::string, 1> motions;
+    };
+    // Player 1 on a Joy-Con pair: A on the right Joy-Con, the left stick on the left one.
+    const Record pair{{"engine:sdl,port:0,guid:right,button:1", "", "[empty]"},
+                      {"engine:sdl,port:0,guid:left,axis_x:0,axis_y:1", ""},
+                      {"engine:keyboard,code:65"}};
+    REQUIRE(UsesController(pair, "right", "", "0"));
+    REQUIRE(UsesController(pair, "left", "", "0"));
+    REQUIRE(UsesController(pair, "right", "left", "0")); // the pair as one device
+    REQUIRE_FALSE(UsesController(pair, "left", "", "1")); // another pair's left Joy-Con
+    // Keys with motion from a pad: the pad counts.
+    const Record motion{{"engine:keyboard,code:67", "", ""},
+                        {"", ""},
+                        {"engine:sdl,motion:0,port:0,guid:pad"}};
+    REQUIRE(UsesController(motion, "pad", "", "0"));
+    REQUIRE_FALSE(UsesController(motion, "other", "", "0"));
+}
+
 TEST_CASE("Disconnect and first free slot", "[channel][players]") {
     auto players = MakePlayers();
     REQUIRE(Channel::Players::FirstFreeSlot(players) == 2);
