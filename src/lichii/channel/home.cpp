@@ -7,6 +7,7 @@
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 #include <QAction>
@@ -1806,7 +1807,15 @@ void Home::HoldReleased() {
 }
 
 bool Home::PadAHeld() const {
-    for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+    // Player 1's A as the controller navigation reads it: from a connected record only. A pad
+    // left mapped to a released record may be another player's now.
+    const auto& players = Settings::values.players.GetValue();
+    for (const auto& [id, record] :
+         {std::pair{Core::HID::NpadIdType::Player1, std::size_t{0}},
+          std::pair{Core::HID::NpadIdType::Handheld, Players::HandheldIndex}}) {
+        if (!players[record].connected) {
+            continue;
+        }
         if (const auto* controller = hid_core.GetEmulatedController(id);
             controller != nullptr &&
             controller->GetButtonsValues()[Settings::NativeButton::A].value) {
