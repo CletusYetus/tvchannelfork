@@ -736,6 +736,7 @@ void Home::Rebuild() {
 
 void Home::SetSuspended(const QString& path, const QImage& frame) {
     suspended_path = path;
+    suspended_key = path.isEmpty() ? QString{} : PathKey(path);
     suspended_frame = frame;
     update();
 }
@@ -1106,8 +1107,10 @@ void Home::ActivateBar(int button) {
 }
 
 void Home::ShowBanner(const QString& path) {
+    // The path may spell the tile's differently (separators, letter case where that is ignored).
+    const QString key = PathKey(path);
     for (int i = 0; i < tiles.size(); ++i) {
-        if (tiles[i].path == path) {
+        if (tiles[i].path == path || PathKey(tiles[i].path) == key) {
             Select(i);
             OpenBanner(i);
             return;
@@ -1245,10 +1248,15 @@ void Home::ShowUsers() {
     users->setFocus(Qt::OtherFocusReason);
 }
 
+bool Home::IsSuspendedTile(const Tile& tile) const {
+    return !suspended_key.isEmpty() &&
+           (tile.path == suspended_path || PathKey(tile.path) == suspended_key);
+}
+
 void Home::OpenBanner(int index) {
     CloseBanner();
     const Tile& tile = tiles[index];
-    const bool suspended = !suspended_path.isEmpty() && tile.path == suspended_path;
+    const bool suspended = IsSuspendedTile(tile);
     const u64 seconds = tile.program_id ? playtime.GetPlayTime(tile.program_id) : 0;
     const QString played =
         seconds ? tr("Played %1")
@@ -2608,7 +2616,7 @@ void Home::paintEvent(QPaintEvent*) {
                                      std::sin(progress * std::numbers::pi),
                                  0);
         }
-        const bool suspended = !suspended_path.isEmpty() && tile.path == suspended_path;
+        const bool suspended = IsSuspendedTile(tile);
         const QColor edge = focus       ? focus_color
                             : suspended ? Theme::PlayerColor(0).darker(130)
                                         : Theme::GlassEdge();

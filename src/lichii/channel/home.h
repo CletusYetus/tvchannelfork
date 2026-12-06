@@ -217,6 +217,8 @@ private:
     void Activate();
     void ActivateBar(int button);
     void OpenBanner(int index);
+    // Whether a tile is the suspended game's, however either path spells it.
+    bool IsSuspendedTile(const Tile& tile) const;
     QString BarLabel(int button) const;
     QColor FocusColor() const;
     bool HasOverlay() const;
@@ -261,6 +263,7 @@ private:
     int slide_from = 0;
     QString current_path;
     QString suspended_path;
+    QString suspended_key; // PathKey() of suspended_path.
     QImage suspended_frame;
     QPointer<Banner> banner;
     QPointer<ControllersPage> controllers;
