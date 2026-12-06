@@ -110,7 +110,8 @@ public:
     void ShowMultiplayer(QMenu* menu);
     // The user picker, from the user button at the top left.
     void ShowUsers();
-    // Whether players may be rearranged now (no game running or suspended).
+    // Whether players and users may be changed now: no game is open, in front of the home (in a
+    // window of its own) or suspended.
     void SetControllersEditable(bool editable);
     // A game is running or paused in front of the home: its music stays off meanwhile.
     void SetGameInFront(bool in_front);

@@ -5640,6 +5640,9 @@ void MainWindow::SetChannelGameState(int state) {
     if (channel_home) {
         // A game in its own window can leave the home visible behind it.
         channel_home->SetGameInFront(s == State::Running || s == State::Paused);
+        // Players and users stay as they are while a game is open, in front of the home or
+        // suspended: the game holds them.
+        channel_home->SetControllersEditable(s == State::Stopped);
     }
     // Lichii takes the logo button only in Channel, and only while a game is open.
     const bool take_guide =
@@ -5660,7 +5663,6 @@ void MainWindow::SetChannelGameState(int state) {
         paused_frame = {};
         if (channel_home) {
             channel_home->SetSuspended({}, {});
-            channel_home->SetControllersEditable(true);
             channel_home->SetCurrentGame({});
         }
         // A home screen change made while the game was open applies now.
@@ -5850,7 +5852,6 @@ void MainWindow::SuspendToHome() {
     render_window->hide();
     SetHomeInlineEmulation(false);
     channel_home->SetSuspended(current_game_path, paused_frame);
-    channel_home->SetControllersEditable(false);
     activateWindow();
     channel_home->setFocus(Qt::OtherFocusReason);
     UpdatePointerState();
@@ -5863,7 +5864,6 @@ void MainWindow::ResumeSuspended() {
     game_suspended = false;
     Settings::values.audio_muted = audio_muted_before_suspend;
     channel_home->SetSuspended({}, {});
-    channel_home->SetControllersEditable(true);
     render_window->show();
     if (ui->action_Single_Window_Mode->isChecked()) {
         SetHomeInlineEmulation(true);
