@@ -11,6 +11,7 @@
 #include <string>
 
 #include <QElapsedTimer>
+#include <QList>
 #include <QPoint>
 #include <QPointF>
 #include <QPointer>
@@ -110,16 +111,19 @@ private:
     // The pointer hides or moves off: the widget it hovered gets a Leave event.
     void LeaveHover(int player);
     // A press a poll saw and where it was aimed: the widget a click (key 0) lands on and where,
-    // the widget a key goes to, or with no player (-1) the dialog over the window.
+    // the widget a key goes to, or with no player (-1) the dialog over the window. `poll` counts
+    // the poll that saw it.
     struct Press {
         QPointer<QWidget> target;
         QPointF position;
         int player = -1;
         int key = 0;
+        u64 poll = 0;
     };
     Press Aim(int player, int key) const;
     // Runs a press once the poll has returned (see Poll), only where it was aimed: not on a page
-    // or dialog opened since, nor behind one.
+    // or dialog opened since, nor behind one, nor on a widget an earlier press of the same poll
+    // reached, which may show other controls now (a menu turned into its confirmation).
     void Act(const Press& press);
     // Sends a pointer's hover (kind 0, a move at `position`) or its leaving (kind 1) to `target`.
     void SendHover(const QPointer<QWidget>& target, QPointF position, int player, int kind);
@@ -140,6 +144,10 @@ private:
     QTimer need_timer;
     QElapsedTimer clock;
     qint64 last_poll = 0;
+    u64 polls = 0;
+    // The widgets presses of poll `reached_poll` reached (see Act).
+    u64 reached_poll = 0;
+    QList<QPointer<QWidget>> reached;
     bool active = false;
     bool running = false;  // Reading pads now.
     int key_player = -1;

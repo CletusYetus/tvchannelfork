@@ -407,6 +407,10 @@ private:
     QRectF PanelRect() const;
     QRectF RowRect(int index) const;
     int RowAt(QPoint position) const;
+    // A row's text as painted: an action's without its mnemonic and trailing dots, or Close.
+    QString RowLabel(int index) const;
+    // Names the selected row for screen readers.
+    void Announce();
     void Trigger(int index);
 
     QList<QAction*> actions;

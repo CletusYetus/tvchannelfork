@@ -3415,6 +3415,33 @@ MultiplayerPanel::MultiplayerPanel(QMenu* menu, QWidget* parent) : QWidget(paren
             break;
         }
     }
+    Announce();
+}
+
+QString MultiplayerPanel::RowLabel(int index) const {
+    QString text = index == actions.size() ? tr("Close") : actions[index]->text();
+    text.remove(QLatin1Char('&'));
+    if (text.endsWith(QStringLiteral("..."))) {
+        text.chop(3);
+    }
+    return text;
+}
+
+void MultiplayerPanel::Announce() {
+    const int rows = static_cast<int>(actions.size()) + 1;
+    if (selected < 0 || selected >= rows) {
+        return;
+    }
+    const QString name =
+        tr("Multiplayer: %1, %2 of %3").arg(RowLabel(selected)).arg(selected + 1).arg(rows);
+    if (accessibleName() != name) {
+        setAccessibleName(name);
+    }
+    const bool enabled = selected == actions.size() || actions[selected]->isEnabled();
+    const QString description = enabled ? QString{} : tr("Unavailable");
+    if (accessibleDescription() != description) {
+        setAccessibleDescription(description);
+    }
 }
 
 QRectF MultiplayerPanel::PanelRect() const {
@@ -3476,6 +3503,7 @@ void MultiplayerPanel::keyPressEvent(QKeyEvent* event) {
     const auto tick = qScopeGuard([this, before] {
         if (selected != before) {
             Sounds::Hover();
+            Announce();
         }
     });
     if (event->key() != Qt::Key_Return && event->key() != Qt::Key_Enter) {
@@ -3525,6 +3553,7 @@ void MultiplayerPanel::mouseMoveEvent(QMouseEvent* event) {
     if (row >= 0 && row != selected) {
         selected = row;
         Sounds::Hover();
+        Announce();
         update();
     }
 }
@@ -3569,14 +3598,9 @@ void MultiplayerPanel::paintEvent(QPaintEvent*) {
         const bool enabled = i == actions.size() || actions[i]->isEnabled();
         Theme::PaintGlass(p, r, r.height() / 2, enabled ? Theme::Glass() : Theme::Placeholder(),
                           focus ? focus_color : Theme::GlassEdge(), focus ? 4.0 : 1.2);
-        QString text = i == actions.size() ? tr("Close") : actions[i]->text();
-        text.remove(QLatin1Char('&'));
-        if (text.endsWith(QStringLiteral("..."))) {
-            text.chop(3);
-        }
         p.setPen(enabled ? Theme::Ink() : Theme::InkSoft());
         p.setFont(Theme::Font(17, 650));
-        p.drawText(r, Qt::AlignCenter, text);
+        p.drawText(r, Qt::AlignCenter, RowLabel(i));
     }
 }
 

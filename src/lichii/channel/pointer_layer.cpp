@@ -297,8 +297,20 @@ void PointerLayer::Act(const Press& press) {
     if (!TakesPresses() || press.target.isNull()) {
         return;
     }
+    // Every press of a poll is aimed before the first runs. One that reached this widget may have
+    // changed what it shows (Close game into its confirmation), and this one was aimed at what it
+    // showed before. A press of a later poll is aimed at what it shows then.
+    if (press.poll != reached_poll) {
+        reached_poll = press.poll;
+        reached.clear();
+    }
+    if (reached.contains(press.target)) {
+        return;
+    }
+    // Noted before it is sent: a press may open a dialog whose event loop runs the next ones.
     if (press.player < 0) {
         if (ModalOver(window()) == press.target) {
+            reached.append(press.target);
             SendKeyToDialog(window(), static_cast<Qt::Key>(press.key));
         }
         return;
@@ -310,9 +322,11 @@ void PointerLayer::Act(const Press& press) {
     }
     if (press.key == 0) {
         if (TargetAt(press.position) == press.target) {
+            reached.append(press.target);
             ClickAt(press.player, press.target, press.position);
         }
     } else if (KeyTarget(press.player) == press.target) {
+        reached.append(press.target);
         SendKeyTo(press.player, press.target, press.key);
     }
 }
@@ -437,8 +451,10 @@ void PointerLayer::Poll() {
     // Presses run once this poll has returned. One may open a dialog and wait on it, and that
     // dialog's event loop polls again (moving directly read pads through it) only while this poll
     // isn't waiting on the stack: Qt doesn't run a timer inside its own timeout.
+    ++polls;
     const auto act = [this](int index, int key) {
-        const Press press = Aim(index, key);
+        Press press = Aim(index, key);
+        press.poll = polls;
         QMetaObject::invokeMethod(this, [this, press] { Act(press); }, Qt::QueuedConnection);
     };
 
