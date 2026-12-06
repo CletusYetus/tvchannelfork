@@ -7908,8 +7908,7 @@ void MainWindow::OnGameListEditNupMetadata(const std::string& game_path) {
 
 void MainWindow::WriteNupMetadata(const std::string& game_path, FileSys::Nup::MetadataEdit edit,
                                   const QString& title, const QPixmap& icon,
-                                  std::function<void()> on_success,
-                                  std::function<void()> on_unchanged) {
+                                  std::function<void(bool written)> on_success) {
     if (!edit.title_name && !edit.icon && !edit.display_version && !edit.publisher &&
         !edit.localized_titles) {
         return;
@@ -7933,15 +7932,14 @@ void MainWindow::WriteNupMetadata(const std::string& game_path, FileSys::Nup::Me
         QtCommon::provider->ClearAllEntries();
     }
     StartNupJob(game_path, tr("Saving into the NUP"), title, icon,
-                [this, archive, edit, on_success = std::move(on_success),
-                 on_unchanged = std::move(on_unchanged)](
+                [this, archive, edit, on_success = std::move(on_success)](
                     const NupJobProgress& report,
                     const std::atomic_bool* cancel) -> std::function<void()> {
                     std::string error;
                     const auto result = FileSys::Nup::EditNupMetadata(
                         archive, edit, &error, cancel,
                         [&](const FileSys::Nup::PackProgress& p) { report({}, p); });
-                    return [this, result, error, on_success, on_unchanged, archive] {
+                    return [this, result, error, on_success, archive] {
                         SCOPE_EXIT {
                             if (!close_pending) {
                                 game_list->SetScanEnabled(true);
@@ -7952,7 +7950,7 @@ void MainWindow::WriteNupMetadata(const std::string& game_path, FileSys::Nup::Me
                         switch (result) {
                         case FileSys::Nup::EditResult::Success:
                             if (on_success) {
-                                on_success();
+                                on_success(true);
                             }
                             ArchiveNotice(
                                 this, tr("Saved into the NUP"),
@@ -7962,8 +7960,8 @@ void MainWindow::WriteNupMetadata(const std::string& game_path, FileSys::Nup::Me
                         case FileSys::Nup::EditResult::NoChange:
                             // The NUP already holds these details: nothing was written, but
                             // what goes with them may still be new (a moving icon).
-                            if (on_unchanged) {
-                                on_unchanged();
+                            if (on_success) {
+                                on_success(false);
                             }
                             break;
                         case FileSys::Nup::EditResult::Cancelled:
@@ -7996,21 +7994,17 @@ void MainWindow::WriteArchiveFromSettings(u64 title_id, const std::string& game_
             } else if (CanRewriteArchive(game_path, tr("Edit title and icon"))) {
                 FileSys::Nup::MetadataEdit write;
                 write.icon = std::vector<u8>(icon->begin(), icon->end());
-                const auto store_moving_icon = [this, title_id, moving_icon] {
-                    if (moving_icon && !SetMovingIcon(title_id, *moving_icon)) {
-                        ArchiveNotice(this, tr("Edit title and icon"), MovingIconLost(),
-                                      ArchiveTone::Warning);
-                    }
-                };
-                WriteNupMetadata(
-                    game_path, std::move(write), GameTitleName(game_path), shown,
-                    [this, title_id, store_moving_icon] {
-                        store_moving_icon();
-                        if (QtCommon::Game::RemoveCustomArtwork(title_id)) {
-                            game_list->OnCustomArtworkChanged(title_id);
-                        }
-                    },
-                    store_moving_icon);
+                WriteNupMetadata(game_path, std::move(write), GameTitleName(game_path), shown,
+                                 [this, title_id, moving_icon](bool written) {
+                                     if (moving_icon && !SetMovingIcon(title_id, *moving_icon)) {
+                                         ArchiveNotice(this, tr("Edit title and icon"),
+                                                       MovingIconLost(), ArchiveTone::Warning);
+                                     }
+                                     // Only once this write put the icon into the NUP.
+                                     if (written && QtCommon::Game::RemoveCustomArtwork(title_id)) {
+                                         game_list->OnCustomArtworkChanged(title_id);
+                                     }
+                                 });
             }
         }
 #ifdef LICHII_NX_TOOLS

@@ -568,14 +568,14 @@ private:
     /// Whether the game file may be rewritten now: not while its game runs or another job does.
     bool CanRewriteArchive(const std::string& game_path, const QString& title);
     /// Writes the edit into the NUP behind the progress card; the original is replaced only when
-    /// the new file is complete. on_unchanged runs instead of on_success when the NUP already
-    /// holds the edit, so nothing was written.
+    /// the new file is complete. on_success runs once the NUP holds the edit: `written` is false
+    /// when it held it already, so nothing was written.
     void WriteNupMetadata(const std::string& game_path, FileSys::Nup::MetadataEdit edit,
                           const QString& title, const QPixmap& icon,
-                          std::function<void()> on_success = {},
-                          std::function<void()> on_unchanged = {});
+                          std::function<void(bool written)> on_success = {});
     /// An icon picked in Game Settings goes into the NUP or NX file; edit opens the file's editor.
-    /// moving_icon, if set, replaces the Channel tiles' moving icon once the icon is written.
+    /// moving_icon, if set, replaces the Channel tiles' moving icon once the NUP holds the icon
+    /// (written now, or already there).
     void WriteArchiveFromSettings(u64 title_id, const std::string& game_path,
                                   const std::optional<QByteArray>& icon,
                                   const std::optional<QString>& moving_icon, bool edit);
