@@ -1420,6 +1420,10 @@ void MainWindow::InitializeWidgets() {
     connect(&guide_timer, &QTimer::timeout, this, &MainWindow::PollGuideButton);
     resume_timer.setInterval(16);
     connect(&resume_timer, &QTimer::timeout, this, &MainWindow::ResumeWhenButtonsReleased);
+    // A game that shows no frame in this time is paused without the suspended tile's picture.
+    pause_frame_wait.setSingleShot(true);
+    pause_frame_wait.setInterval(150);
+    connect(&pause_frame_wait, &QTimer::timeout, this, &MainWindow::ShowPauseOverlay);
     pointer_layer = new Channel::PointerLayer(QtCommon::system->HIDCore(), input_subsystem.get(),
                                               ui->centralwidget);
     pointer_layer->SetEnabledFor([this] {
@@ -3418,6 +3422,7 @@ bool MainWindow::OnShutdownBegin() {
     QtCommon::system->SetShuttingDown(true);
     status_bar_update_timer.stop();
     resume_timer.stop();
+    pause_frame_wait.stop();
     // The exit request runs the game on: the logo button can't pause it again meanwhile.
     guide_timer.stop();
     guide_was_down = false;
@@ -5664,6 +5669,7 @@ void MainWindow::SetChannelGameState(int state) {
     }
     if (s == State::Stopped) {
         resume_timer.stop();
+        pause_frame_wait.stop();
         if (pause_overlay) {
             pause_overlay->close();
         }
@@ -5739,23 +5745,62 @@ void MainWindow::OnGuideButton() {
 }
 
 void MainWindow::OpenPauseOverlay() {
-    if (!emulation_running || pause_overlay || QtCommon::system->IsShuttingDown()) {
+    if (!emulation_running || pause_overlay || pause_frame_wait.isActive() ||
+        QtCommon::system->IsShuttingDown()) {
         return;
     }
     // The frame behind the overlay becomes the suspended tile's picture if the user goes Home. It
-    // is read from the screen, so only while the game's window is the active one: a game in a
-    // window of its own may be behind the home or another program, whose pixels the picture
-    // would show. The renderer has no frame to give while the game is paused. Without one, the
-    // tile shows no picture.
+    // comes from the renderer, so it is the game alone: not a window over the game, nor the home
+    // behind a game in a window of its own. The renderer gives the next frame it shows, so a
+    // running game pauses once that frame is in. A paused game shows no frame, and one that
+    // shows none in time (pause_frame_wait) pauses without it: the tile then shows no picture.
     paused_frame = {};
-    if (render_window && render_window->isVisible() && render_window->isActiveWindow()) {
-        if (QScreen* screen = render_window->screen()) {
-            const QPoint origin = render_window->mapToGlobal(QPoint(0, 0)) - screen->geometry().topLeft();
-            paused_frame = screen->grabWindow(0, origin.x(), origin.y(), render_window->width(),
-                                              render_window->height())
-                               .toImage();
-        }
+    auto& renderer = QtCommon::system->Renderer();
+    // A request still pending (the player's screenshot, or one that came too late) is left alone,
+    // with the buffer it writes to.
+    if (!QtCommon::emu_thread->IsRunning() || !render_window->IsShown() ||
+        renderer.IsScreenshotPending()) {
+        ShowPauseOverlay();
+        return;
     }
+    const u32 height = Layout::ScreenUndocked::Height;
+    const auto layout = Layout::DefaultFrameLayout(
+        UISettings::CalculateWidth(height, Settings::values.aspect_ratio.GetValue()), height);
+    const QSize size(static_cast<int>(layout.width), static_cast<int>(layout.height));
+    pause_frame_buffer = QImage(size, QImage::Format_RGB32);
+    const quint64 request = ++pause_frame_request;
+    renderer.RequestScreenshot(
+        pause_frame_buffer.bits(),
+        [this, request](bool invert_y) {
+            // Called on a thread of the renderer's; the overlay opens on this window's own.
+            QMetaObject::invokeMethod(this, &MainWindow::OnPauseFrame, Qt::QueuedConnection,
+                                      request, invert_y);
+        },
+        layout);
+    pause_frame_wait.start();
+}
+
+void MainWindow::OnPauseFrame(quint64 request, bool invert_y) {
+    if (request != pause_frame_request || !pause_frame_wait.isActive()) {
+        return; // The overlay opened without it.
+    }
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    paused_frame = pause_frame_buffer.flipped(invert_y ? Qt::Vertical : Qt::Orientations{});
+#else
+    paused_frame = pause_frame_buffer.mirrored(false, invert_y);
+#endif
+    ShowPauseOverlay();
+}
+
+void MainWindow::ShowPauseOverlay() {
+    pause_frame_wait.stop();
+    // The game may have closed, or begun to, while its frame was awaited.
+    if (!emulation_running || pause_overlay || GameExiting()) {
+        return;
+    }
+    // The player holds this pause now: waking from sleep or coming back to the window doesn't
+    // run the game again under the menu, or suspended from it.
+    auto_paused = false;
     OnPauseGame();
     SetChannelGameState(static_cast<int>(Channel::GameState::State::Paused));
     UpdatePointerState();

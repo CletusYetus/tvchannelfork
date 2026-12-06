@@ -484,6 +484,8 @@ private:
     void PollGuideButton();
     void OnGuideButton();
     void OpenPauseOverlay();
+    void OnPauseFrame(quint64 request, bool invert_y);
+    void ShowPauseOverlay();
     void ResumeFromPause();
     void SuspendToHome();
     void ResumeSuspended();
@@ -677,6 +679,10 @@ private:
     bool chord_fired = false;
     QPointer<Channel::PauseOverlay> pause_overlay;
     QImage paused_frame;
+    // The renderer writes the frame for paused_frame here (see OpenPauseOverlay()).
+    QImage pause_frame_buffer;
+    quint64 pause_frame_request = 0;
+    QTimer pause_frame_wait;
     bool audio_muted_before_suspend = false;
     Settings::LauncherStyle active_launcher_style{Settings::LauncherStyle::Spotlight};
     // A home screen chosen while the window is open that needs the other window (Basic's old

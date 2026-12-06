@@ -170,13 +170,39 @@ TEST_CASE("Records that read the same controller through any binding share it",
     REQUIRE_FALSE(Channel::Players::SharesController(keys, mixed)); // the keyboard isn't held
     REQUIRE_FALSE(Channel::Players::SharesController(pad_x, keys));
 
-    // The keys stay; only what reads the other player's pad goes.
-    Channel::Players::DropShared(mixed, pad_x);
+    // The keys stay; only what reads the other player's pad is replaced.
+    using Channel::Players::BindingKind;
+    // Keys 100 up for buttons, 200 up for sticks, 300 up for motion.
+    const auto default_key = [](BindingKind kind, std::size_t index) {
+        const std::size_t base = kind == BindingKind::Button   ? 100
+                                 : kind == BindingKind::Analog ? 200
+                                                               : 300;
+        return "engine:keyboard,code:" + std::to_string(base + index);
+    };
+    Channel::Players::ReplaceShared(mixed, pad_x, default_key);
     REQUIRE(mixed.buttons[0] == "engine:keyboard,code:65");
-    REQUIRE(mixed.buttons[1].empty());
-    REQUIRE(mixed.analogs[0].empty());
+    REQUIRE(mixed.buttons[1] == "engine:keyboard,code:101");
+    REQUIRE(mixed.buttons[2].empty()); // unbound before, so left unbound
+    REQUIRE(mixed.analogs[0] == "engine:keyboard,code:200");
     REQUIRE(mixed.analogs[1] == "engine:keyboard,code:66");
+    REQUIRE(mixed.motions[0].empty());
     REQUIRE_FALSE(Channel::Players::SharesController(mixed, pad_x));
+
+    // A on the held pad, B on a custom key, motion from another pad: only A changes.
+    Record pad_a{{"engine:sdl,port:0,guid:x,button:0", "engine:keyboard,code:90", ""},
+                 {"", ""},
+                 {"engine:sdl,port:0,guid:y,motion:0"}};
+    Channel::Players::ReplaceShared(pad_a, pad_x, default_key);
+    REQUIRE(pad_a.buttons[0] == "engine:keyboard,code:100");
+    REQUIRE(pad_a.buttons[1] == "engine:keyboard,code:90");
+    REQUIRE(pad_a.motions[0] == "engine:sdl,port:0,guid:y,motion:0");
+    REQUIRE(OnKeyboard(pad_a, 0));
+
+    // Cleared instead, nothing reads the pad any more.
+    Record cleared{{"engine:sdl,port:0,guid:x,button:0", "", ""}, {"", ""}, {""}};
+    Channel::Players::ReplaceShared(cleared, pad_x,
+                                    [](BindingKind, std::size_t) { return std::string{}; });
+    REQUIRE_FALSE(Channel::Players::HasBindings(cleared));
 }
 
 TEST_CASE("Disconnect and first free slot", "[channel][players]") {

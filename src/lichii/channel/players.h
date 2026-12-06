@@ -185,20 +185,26 @@ bool SharesController(const Player& player, const Player& other) {
            std::any_of(player.motions.begin(), player.motions.end(), shared);
 }
 
-// Clears every binding of `player` that reads a game controller a binding of `other` reads too.
-template <typename Player>
-void DropShared(Player& player, const Player& other) {
-    const auto drop = [&other](auto& bindings) {
-        for (auto& binding : bindings) {
+// Which list of a player record a binding is in.
+enum class BindingKind { Button, Analog, Motion };
+
+// Replaces every binding of `player` that reads a game controller a binding of `other` reads too
+// with `make(kind, index)`. The player's other bindings (keys, or a controller `other` doesn't
+// read) stay as they are.
+template <typename Player, typename Make>
+void ReplaceShared(Player& player, const Player& other, const Make& make) {
+    const auto replace = [&](auto& bindings, BindingKind kind) {
+        for (std::size_t i = 0; i < bindings.size(); ++i) {
+            auto& binding = bindings[i];
             if (IsPadBinding(binding) && UsesController(other, ParamValue(binding, "guid"), {},
                                                         ParamValue(binding, "port"))) {
-                binding.clear();
+                binding = make(kind, i);
             }
         }
     };
-    drop(player.buttons);
-    drop(player.analogs);
-    drop(player.motions);
+    replace(player.buttons, BindingKind::Button);
+    replace(player.analogs, BindingKind::Analog);
+    replace(player.motions, BindingKind::Motion);
 }
 
 // A binding (a serialized parameter list such as "engine:sdl,port:0,button:1") as a value, so

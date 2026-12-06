@@ -101,6 +101,19 @@ bool IsKeyboard(const Settings::PlayerInput& player) {
     return Players::OnKeyboard(player, Settings::NativeButton::A);
 }
 
+// The keyboard's key for a binding as Settings > Controls first sets it.
+std::string DefaultKey(Players::BindingKind kind, std::size_t index) {
+    if (kind == Players::BindingKind::Button) {
+        return InputCommon::GenerateKeyboardParam(QtConfig::default_buttons[index]);
+    }
+    if (kind == Players::BindingKind::Analog) {
+        const auto& keys = QtConfig::default_analogs[index];
+        return InputCommon::GenerateAnalogParamFromKeys(keys[0], keys[1], keys[2], keys[3],
+                                                        QtConfig::default_stick_mod[index], 0.5f);
+    }
+    return InputCommon::GenerateKeyboardParam(QtConfig::default_motions[index]);
+}
+
 // Outline drawings of each kind of controller, and of a keyboard: strokes only, no fill. Each
 // body is one outline (its parts joined into a single shape), and every button sits clear of
 // the outline and of the other buttons, so no two shapes cross.
@@ -446,9 +459,9 @@ void ControllersPage::ToggleConnection(int player) {
     } else {
         // Connect brings back the player's own controller, with its bindings, also while it is
         // unplugged (it works again when plugged back in). Every binding counts, not only A's.
-        // A player without one becomes the keyboard, as does one whose controller another
-        // connected player reads now: that controller stays theirs. Player 1 takes its
-        // controller back from the handheld, which Apply() releases.
+        // A player without one becomes the keyboard. One whose controller another connected
+        // player reads now plays on the keyboard where it read that controller, which stays
+        // theirs. Player 1 takes its controller back from the handheld, which Apply() releases.
         auto& record = players[static_cast<std::size_t>(player)];
         std::vector<std::size_t> holders;
         for (std::size_t other = 0; other <= Players::HandheldIndex; ++other) {
@@ -470,12 +483,24 @@ void ControllersPage::ToggleConnection(int player) {
                     StartRumble(device, JoinRumbleMs);
                 }
             }
-        } else {
-            // Keys set in Settings > Controls stay; bindings on another player's controller go.
+        } else if (holders.empty()) {
+            // Keys set in Settings > Controls stay.
             MapKeyboard(player);
+        } else {
+            // Each binding on another player's controller takes its default key. The rest stays:
+            // keys set in Settings > Controls, and a controller no one else reads.
             for (const std::size_t other : holders) {
-                Players::DropShared(record, players[other]);
+                Players::ReplaceShared(record, players[other], DefaultKey);
             }
+            if (IsKeyboard(record) &&
+                record.controller_type == Settings::ControllerType::GameCube) {
+                record.controller_type = Settings::ControllerType::ProController;
+            }
+            // Only the handheld record is a handheld.
+            if (record.controller_type == Settings::ControllerType::Handheld) {
+                record.controller_type = Settings::ControllerType::ProController;
+            }
+            record.connected = true;
         }
     }
     Apply({player});
@@ -618,19 +643,14 @@ void ControllersPage::MapKeyboard(int slot) {
     }
     auto& player = Settings::values.players.GetValue()[static_cast<std::size_t>(slot)];
     if (!IsKeyboard(player)) {
-        for (int i = 0; i < Settings::NativeButton::NumButtons; ++i) {
-            player.buttons[static_cast<std::size_t>(i)] = InputCommon::GenerateKeyboardParam(
-                QtConfig::default_buttons[static_cast<std::size_t>(i)]);
+        for (std::size_t i = 0; i < player.buttons.size(); ++i) {
+            player.buttons[i] = DefaultKey(Players::BindingKind::Button, i);
         }
-        for (int i = 0; i < Settings::NativeAnalog::NumAnalogs; ++i) {
-            const auto& keys = QtConfig::default_analogs[static_cast<std::size_t>(i)];
-            player.analogs[static_cast<std::size_t>(i)] = InputCommon::GenerateAnalogParamFromKeys(
-                keys[0], keys[1], keys[2], keys[3],
-                QtConfig::default_stick_mod[static_cast<std::size_t>(i)], 0.5f);
+        for (std::size_t i = 0; i < player.analogs.size(); ++i) {
+            player.analogs[i] = DefaultKey(Players::BindingKind::Analog, i);
         }
-        for (int i = 0; i < Settings::NativeMotion::NumMotions; ++i) {
-            player.motions[static_cast<std::size_t>(i)] = InputCommon::GenerateKeyboardParam(
-                QtConfig::default_motions[static_cast<std::size_t>(i)]);
+        for (std::size_t i = 0; i < player.motions.size(); ++i) {
+            player.motions[i] = DefaultKey(Players::BindingKind::Motion, i);
         }
         if (player.controller_type == Settings::ControllerType::GameCube) {
             player.controller_type = Settings::ControllerType::ProController;
