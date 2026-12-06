@@ -208,7 +208,8 @@ bool TextEntry::event(QEvent* event) {
 }
 
 void TextEntry::keyPressEvent(QKeyEvent* event) {
-    if (IsActivate(event->key()) && age.elapsed() < OpenQuietMs) {
+    // The press that opened this, and a held key's repeat (one press, one action).
+    if (IsActivate(event->key()) && (event->isAutoRepeat() || age.elapsed() < OpenQuietMs)) {
         event->accept();
         return;
     }
@@ -550,7 +551,8 @@ bool PicturePicker::event(QEvent* event) {
 }
 
 void PicturePicker::keyPressEvent(QKeyEvent* event) {
-    if (IsActivate(event->key()) && age.elapsed() < OpenQuietMs) {
+    // The press that opened this, and a held key's repeat (one press, one action).
+    if (IsActivate(event->key()) && (event->isAutoRepeat() || age.elapsed() < OpenQuietMs)) {
         event->accept();
         return;
     }
@@ -776,7 +778,8 @@ bool DatePicker::event(QEvent* event) {
 
 void DatePicker::keyPressEvent(QKeyEvent* event) {
     const bool activate = IsActivate(event->key()) || event->key() == Qt::Key_Space;
-    if (activate && age.elapsed() < OpenQuietMs) {
+    // The press that opened this, and a held key's repeat (one press, one action).
+    if (activate && (event->isAutoRepeat() || age.elapsed() < OpenQuietMs)) {
         event->accept();
         return;
     }

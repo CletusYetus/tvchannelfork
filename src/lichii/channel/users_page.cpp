@@ -529,7 +529,8 @@ void UsersPage::keyPressEvent(QKeyEvent* event) {
     const int count = static_cast<int>(Action::Count);
     const bool activate = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
                           event->key() == Qt::Key_Space;
-    if (activate && age.elapsed() < OpenQuietMs) {
+    // The press that opened this page, and a held key's repeat (one press, one action).
+    if (activate && (event->isAutoRepeat() || age.elapsed() < OpenQuietMs)) {
         event->accept();
         return;
     }

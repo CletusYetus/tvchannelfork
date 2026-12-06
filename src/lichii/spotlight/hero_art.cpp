@@ -88,6 +88,7 @@ struct DiskResult {
     QStringList searched;
     bool failed = false;
     bool ask_iidb = false;
+    bool stored = false; // `image` was found online and saved.
 };
 
 DiskResult LoadOrLookUp(u64 program_id, const QString& title, const std::string& steamgriddb_key,
@@ -105,7 +106,7 @@ DiskResult LoadOrLookUp(u64 program_id, const QString& title, const std::string&
         auto result = LookUpSteamGridDbArtwork(title.toStdString(), steamgriddb_key, cancel,
                                                (program_id >> 56) == 0x04, SteamGridDbArt::Hero);
         if (result.status == ArtworkLookupStatus::Found) {
-            out.image = Store(program_id, std::move(result.image));
+            out.image = Store(program_id, std::move(result.image), &out.stored);
             return out;
         }
         if (result.status == ArtworkLookupStatus::NotFound) {
@@ -218,7 +219,7 @@ void HeroArt::StartNext() {
             SearchIiDB(lookup, result.searched, result.failed);
             return;
         }
-        Finish(lookup, result.image, result.searched, result.failed);
+        Finish(lookup, result.image, result.searched, result.failed, result.stored);
     });
     watcher->setFuture(QtConcurrent::run(
         &pool, [lookup, key = UISettings::values.steamgriddb_api_key.GetValue(),
@@ -279,17 +280,24 @@ void HeroArt::SearchIiDB(const Lookup& lookup, QStringList searched, bool failed
                                                Finish(lookup, {}, searched, true);
                                                return;
                                            }
-                                           auto* const watcher = new QFutureWatcher<QImage>(this);
+                                           auto* const watcher =
+                                               new QFutureWatcher<DiskResult>(this);
                                            connect(watcher, &QFutureWatcherBase::finished, this,
                                                    [this, watcher, lookup, searched, failed] {
                                                        watcher->deleteLater();
-                                                       Finish(lookup, watcher->result(), searched,
-                                                              failed);
+                                                       const DiskResult saved = watcher->result();
+                                                       Finish(lookup, saved.image, searched,
+                                                              failed, saved.stored);
                                                    });
                                            watcher->setFuture(QtConcurrent::run(
                                                &pool, [id = lookup.program_id, bytes] {
-                                                   return Store(id, ArtworkImage::Decode(
-                                                                        bytes, {MaxSide, MaxSide}));
+                                                   DiskResult saved;
+                                                   saved.image = Store(
+                                                       id,
+                                                       ArtworkImage::Decode(bytes,
+                                                                            {MaxSide, MaxSide}),
+                                                       &saved.stored);
+                                                   return saved;
                                                }));
                                        });
                     });
@@ -298,11 +306,16 @@ void HeroArt::SearchIiDB(const Lookup& lookup, QStringList searched, bool failed
 }
 
 void HeroArt::Finish(const Lookup& lookup, const QImage& image, const QStringList& searched,
-                     bool failed) {
+                     bool failed, bool stored) {
     running = false;
     if (lookup.generation != generations.value(lookup.program_id)) {
         // The user picked or removed a banner while this was looked up, so what it read may be
         // gone. A picked banner is in the cache already; otherwise the game is looked up again.
+        // What this lookup saved may have landed after the removal: it goes too, so the next
+        // lookup doesn't read it back. Lookups run one at a time, so no other one wrote it.
+        if (stored) {
+            QFile::remove(ArtPath(lookup.program_id, "jpg"));
+        }
         if (images.contains(lookup.program_id)) {
             pending.remove(lookup.program_id);
         } else {

@@ -1189,6 +1189,10 @@ void Home::ShowMultiplayer(QMenu* menu) {
 }
 
 void Home::SetControllersEditable(bool editable) {
+    // Called on every game state change: an open page is told (and announced) only on a change.
+    if (controllers_editable == editable) {
+        return;
+    }
     controllers_editable = editable;
     if (controllers) {
         controllers->SetEditable(editable);
@@ -2258,9 +2262,10 @@ void Home::CheckPlayerOne() {
     // loses nothing the player made.
     const bool own_choice = !auto_bindings.empty() && bindings(one) == auto_bindings;
     // Player 1 without a controller: none at all, the keyboard, or a controller that isn't
-    // plugged in, when Lichii starts or when Lichii chose it.
-    const bool empty =
-        !one.connected || engine.empty() || (pad_missing && (first || own_choice));
+    // plugged in, when Lichii starts or when Lichii chose it. A mapping without A that binds
+    // something else is the player's own and stays.
+    const bool unbound = engine.empty() && !Players::HasBindings(one);
+    const bool empty = !one.connected || unbound || (pad_missing && (first || own_choice));
     bool assigned = false;
     if (empty || engine == "keyboard") {
         if (free_pad != nullptr) {
@@ -3011,8 +3016,8 @@ void Banner::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Enter:
     case Qt::Key_Space:
         // The press that opened this page (or a second one bouncing in with it) doesn't start
-        // the game.
-        if (age.elapsed() >= QuietMs) {
+        // the game, nor does that key's repeat while it is held.
+        if (!event->isAutoRepeat() && age.elapsed() >= QuietMs) {
             Press(selected);
         }
         break;
@@ -3314,7 +3319,10 @@ void MultiplayerPanel::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        Trigger(selected);
+        // A held key's repeat (the one that opened this panel, say) doesn't press again.
+        if (!event->isAutoRepeat()) {
+            Trigger(selected);
+        }
         break;
     case Qt::Key_Escape:
     case Qt::Key_Backspace:

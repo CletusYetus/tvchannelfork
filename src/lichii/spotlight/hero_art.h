@@ -74,8 +74,9 @@ private:
 
     void StartNext();
     void SearchIiDB(const Lookup& lookup, QStringList searched, bool failed);
+    // `stored`: the lookup saved `image` as the game's banner found online.
     void Finish(const Lookup& lookup, const QImage& image, const QStringList& searched,
-                bool failed);
+                bool failed, bool stored = false);
 
     QCache<u64, QImage> images;
     QSet<u64> pending;

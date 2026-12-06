@@ -211,6 +211,11 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
+        // A held key's repeat presses nothing: one held press never closes the game through
+        // Close game and its confirmation.
+        if (event->isAutoRepeat()) {
+            return;
+        }
         // Player 1's A (sent by the controller navigation, not typed, nor sent by the pointer
         // layer for another player's pad) presses what player 1's pointer is on while it shows;
         // another player's keys may have moved `selected`.

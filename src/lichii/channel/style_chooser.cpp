@@ -289,7 +289,10 @@ void StyleChooser::keyPressEvent(QKeyEvent* event) {
     case Qt::Key_Return:
     case Qt::Key_Enter:
     case Qt::Key_Space:
-        Choose(selected);
+        // A held key's repeat doesn't choose.
+        if (!event->isAutoRepeat()) {
+            Choose(selected);
+        }
         break;
     default:
         QWidget::keyPressEvent(event);

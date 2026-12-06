@@ -100,6 +100,26 @@ constexpr bool HasParam(std::string_view binding, std::string_view key, std::str
     return false;
 }
 
+// The value of `key` in a serialized binding, or an empty view when it has none.
+constexpr std::string_view ParamValue(std::string_view binding, std::string_view key) {
+    std::size_t start = 0;
+    while (start <= binding.size()) {
+        const std::size_t end = std::min(binding.find(',', start), binding.size());
+        const std::string_view part = binding.substr(start, end - start);
+        if (part.size() > key.size() && part.substr(0, key.size()) == key &&
+            part[key.size()] == ':') {
+            return part.substr(key.size() + 1);
+        }
+        start = end + 1;
+    }
+    return {};
+}
+
+// Whether a serialized binding reads a game controller, through SDL or the Joy-Con driver.
+constexpr bool IsPadBinding(std::string_view binding) {
+    return HasParam(binding, "engine", "sdl") || HasParam(binding, "engine", "joycon");
+}
+
 // Whether any binding of a player record (buttons, sticks, motion) reads the game controller with
 // this guid and port through SDL or the Joy-Con driver. Either Joy-Con of a pair counts: the
 // drivers list a pair as one device with the second Joy-Con's guid as `guid2`, on the same port,
@@ -108,14 +128,62 @@ template <typename Player>
 bool UsesController(const Player& player, std::string_view guid, std::string_view guid2,
                     std::string_view port) {
     const auto uses = [&](const std::string& binding) {
-        return (HasParam(binding, "engine", "sdl") || HasParam(binding, "engine", "joycon")) &&
-               HasParam(binding, "port", port) &&
+        return IsPadBinding(binding) && HasParam(binding, "port", port) &&
                (HasParam(binding, "guid", guid) ||
                 (!guid2.empty() && HasParam(binding, "guid", guid2)));
     };
     return std::any_of(player.buttons.begin(), player.buttons.end(), uses) ||
            std::any_of(player.analogs.begin(), player.analogs.end(), uses) ||
            std::any_of(player.motions.begin(), player.motions.end(), uses);
+}
+
+// Whether any binding of a player record reads a game controller.
+template <typename Player>
+bool ReadsController(const Player& player) {
+    const auto pad = [](const std::string& binding) { return IsPadBinding(binding); };
+    return std::any_of(player.buttons.begin(), player.buttons.end(), pad) ||
+           std::any_of(player.analogs.begin(), player.analogs.end(), pad) ||
+           std::any_of(player.motions.begin(), player.motions.end(), pad);
+}
+
+// Whether a player record binds anything at all (buttons, sticks, motion). Settings writes an
+// empty binding as "" or "[empty]".
+template <typename Player>
+bool HasBindings(const Player& player) {
+    const auto bound = [](const std::string& binding) {
+        return !binding.empty() && binding != "[empty]";
+    };
+    return std::any_of(player.buttons.begin(), player.buttons.end(), bound) ||
+           std::any_of(player.analogs.begin(), player.analogs.end(), bound) ||
+           std::any_of(player.motions.begin(), player.motions.end(), bound);
+}
+
+// Whether a binding of `player` reads a game controller that a binding of `other` reads too.
+template <typename Player>
+bool SharesController(const Player& player, const Player& other) {
+    const auto shared = [&other](const std::string& binding) {
+        return IsPadBinding(binding) && UsesController(other, ParamValue(binding, "guid"), {},
+                                                       ParamValue(binding, "port"));
+    };
+    return std::any_of(player.buttons.begin(), player.buttons.end(), shared) ||
+           std::any_of(player.analogs.begin(), player.analogs.end(), shared) ||
+           std::any_of(player.motions.begin(), player.motions.end(), shared);
+}
+
+// Clears every binding of `player` that reads a game controller a binding of `other` reads too.
+template <typename Player>
+void DropShared(Player& player, const Player& other) {
+    const auto drop = [&other](auto& bindings) {
+        for (auto& binding : bindings) {
+            if (IsPadBinding(binding) && UsesController(other, ParamValue(binding, "guid"), {},
+                                                        ParamValue(binding, "port"))) {
+                binding.clear();
+            }
+        }
+    };
+    drop(player.buttons);
+    drop(player.analogs);
+    drop(player.motions);
 }
 
 // A binding (a serialized parameter list such as "engine:sdl,port:0,button:1") as a value, so

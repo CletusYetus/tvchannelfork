@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -71,7 +72,9 @@ QString DeviceName(const Settings::PlayerInput& player) {
     const Common::ParamPackage param(player.buttons[Settings::NativeButton::A]);
     const std::string engine = param.Get("engine", "");
     if (engine.empty()) {
-        return ControllersPage::tr("No device");
+        // Nothing on A, but other buttons or the sticks may be on a controller.
+        return Players::ReadsController(player) ? ControllersPage::tr("Gamepad")
+                                                : ControllersPage::tr("No device");
     }
     if (engine == "keyboard") {
         return ControllersPage::tr("Keyboard");
@@ -439,34 +442,37 @@ void ControllersPage::ToggleConnection(int player) {
         }
     } else {
         // Connect brings back the player's own controller, with its bindings, also while it is
-        // unplugged (it works again when plugged back in). A player without one, or whose
-        // controller another player holds now, becomes the keyboard.
-        const std::string device = DeviceOf(player);
-        bool own = !device.empty();
-        bool plugged_in = false;
-        if (own) {
-            const Common::ParamPackage wanted(device);
-            for (const auto& pad : pads->Snapshot()) {
-                if (pad.guid == wanted.Get("guid", "") && pad.port == wanted.Get("port", 0)) {
-                    plugged_in = true;
-                    break;
+        // unplugged (it works again when plugged back in). Every binding counts, not only A's.
+        // A player without one becomes the keyboard, as does one whose controller another
+        // connected player reads now: that controller stays theirs. Player 1 takes its
+        // controller back from the handheld, which Apply() releases.
+        auto& record = players[static_cast<std::size_t>(player)];
+        std::vector<std::size_t> holders;
+        for (std::size_t other = 0; other <= Players::HandheldIndex; ++other) {
+            if (other != static_cast<std::size_t>(player) && players[other].connected &&
+                !(player == 0 && other == Players::HandheldIndex) &&
+                Players::SharesController(record, players[other])) {
+                holders.push_back(other);
+            }
+        }
+        if (holders.empty() && Players::ReadsController(record) && !IsKeyboard(record)) {
+            record.connected = true;
+            if (const std::string device = DeviceOf(player); !device.empty()) {
+                const Common::ParamPackage wanted(device);
+                const auto snapshot = pads->Snapshot();
+                if (std::any_of(snapshot.begin(), snapshot.end(), [&](const auto& pad) {
+                        return pad.guid == wanted.Get("guid", "") &&
+                               pad.port == wanted.Get("port", 0);
+                    })) {
+                    StartRumble(device, JoinRumbleMs);
                 }
             }
-        }
-        // Another connected player may hold that controller now: it stays theirs.
-        for (int other = 0; own && other < Players::MaxPlayers; ++other) {
-            if (other != player && players[static_cast<std::size_t>(other)].connected &&
-                DeviceOf(other) == device) {
-                own = false;
-            }
-        }
-        if (own) {
-            players[static_cast<std::size_t>(player)].connected = true;
-            if (plugged_in) {
-                StartRumble(device, JoinRumbleMs);
-            }
         } else {
+            // Keys set in Settings > Controls stay; bindings on another player's controller go.
             MapKeyboard(player);
+            for (const std::size_t other : holders) {
+                Players::DropShared(record, players[other]);
+            }
         }
     }
     Apply({player});
@@ -831,8 +837,9 @@ void ControllersPage::keyPressEvent(QKeyEvent* event) {
     const int before = selected * 8 + action;
     const bool activate = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
                           event->key() == Qt::Key_Space;
-    if (activate && clock.elapsed() < quiet_until) {
-        // The button that just joined a controller.
+    if (activate && (event->isAutoRepeat() || clock.elapsed() < quiet_until)) {
+        // The button that just joined a controller, or a held key repeating (the one that opened
+        // this page, say): one press, one action.
         event->accept();
         return;
     }

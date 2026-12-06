@@ -119,6 +119,54 @@ TEST_CASE("Any binding names the controllers a record reads", "[channel][players
     REQUIRE_FALSE(UsesController(motion, "other", "", "0"));
 }
 
+TEST_CASE("Records that read the same controller through any binding share it",
+          "[channel][players]") {
+    using Channel::Players::ParamValue;
+    REQUIRE(ParamValue("engine:sdl,port:0,guid:abc,button:1", "guid") == "abc");
+    REQUIRE(ParamValue("engine:sdl,port:10,guid:abc", "port") == "10");
+    REQUIRE(ParamValue("engine:sdl,portx:1,port:2", "port") == "2");
+    REQUIRE(ParamValue("engine:sdl,button:1", "guid").empty());
+    REQUIRE(ParamValue("", "guid").empty());
+
+    struct Record {
+        std::array<std::string, 3> buttons;
+        std::array<std::string, 2> analogs;
+        std::array<std::string, 1> motions;
+    };
+    // A on the keyboard, B and the left stick on pad X.
+    Record mixed{{"engine:keyboard,code:65", "engine:sdl,port:0,guid:x,button:0", ""},
+                 {"engine:sdl,port:0,guid:x,axis_x:0,axis_y:1", "engine:keyboard,code:66"},
+                 {""}};
+    // Nothing on A, the stick on pad X.
+    const Record no_a{{"", "", "[empty]"}, {"engine:sdl,port:0,guid:x,axis_x:0,axis_y:1", ""}, {""}};
+    const Record pad_x{{"engine:sdl,port:0,guid:x,button:1", "", ""}, {"", ""}, {""}};
+    const Record pad_x_port1{{"engine:sdl,port:1,guid:x,button:1", "", ""}, {"", ""}, {""}};
+    const Record keys{{"engine:keyboard,code:65", "", ""}, {"", ""}, {""}};
+
+    REQUIRE(Channel::Players::HasBindings(no_a));
+    REQUIRE(Channel::Players::HasBindings(keys));
+    REQUIRE_FALSE(
+        Channel::Players::HasBindings(Record{{"", "[empty]", ""}, {"", "[empty]"}, {""}}));
+
+    REQUIRE(Channel::Players::ReadsController(mixed));
+    REQUIRE(Channel::Players::ReadsController(no_a));
+    REQUIRE_FALSE(Channel::Players::ReadsController(keys));
+
+    REQUIRE(Channel::Players::SharesController(no_a, pad_x));
+    REQUIRE(Channel::Players::SharesController(pad_x, mixed));
+    REQUIRE_FALSE(Channel::Players::SharesController(pad_x, pad_x_port1)); // same model, another pad
+    REQUIRE_FALSE(Channel::Players::SharesController(keys, mixed)); // the keyboard isn't held
+    REQUIRE_FALSE(Channel::Players::SharesController(pad_x, keys));
+
+    // The keys stay; only what reads the other player's pad goes.
+    Channel::Players::DropShared(mixed, pad_x);
+    REQUIRE(mixed.buttons[0] == "engine:keyboard,code:65");
+    REQUIRE(mixed.buttons[1].empty());
+    REQUIRE(mixed.analogs[0].empty());
+    REQUIRE(mixed.analogs[1] == "engine:keyboard,code:66");
+    REQUIRE_FALSE(Channel::Players::SharesController(mixed, pad_x));
+}
+
 TEST_CASE("Disconnect and first free slot", "[channel][players]") {
     auto players = MakePlayers();
     REQUIRE(Channel::Players::FirstFreeSlot(players) == 2);
