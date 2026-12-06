@@ -63,6 +63,8 @@ private:
     void Press(int index);
     QString Label(Tile tile) const;
     QString Detail(Tile tile) const;
+    /// Names the focused button for screen readers.
+    void Announce();
 
     QPointer<QWidget> anchor;
     QString title;

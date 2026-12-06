@@ -55,6 +55,7 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
     raise();
     activateWindow();
     setFocus(Qt::OtherFocusReason);
+    Announce();
     intro.start();
 }
 
@@ -148,6 +149,19 @@ QString PauseOverlay::Detail(Tile tile) const {
     }
 }
 
+void PauseOverlay::Announce() {
+    const auto tiles = Tiles();
+    if (selected < 0 || selected >= tiles.size()) {
+        return;
+    }
+    const QString heading = confirming ? tr("Close %1?").arg(title) : tr("Game paused");
+    setAccessibleName(tr("%1: %2, button %3 of %4")
+                          .arg(heading, Label(tiles[selected]))
+                          .arg(selected + 1)
+                          .arg(tiles.size()));
+    setAccessibleDescription(Detail(tiles[selected]));
+}
+
 void PauseOverlay::Press(int index) {
     const auto tiles = Tiles();
     if (index < 0 || index >= tiles.size()) {
@@ -161,6 +175,7 @@ void PauseOverlay::Press(int index) {
     case Tile::Close:
         confirming = true;
         selected = 1; // Default to keeping the game.
+        Announce();
         update();
         break;
     case Tile::Settings:
@@ -181,6 +196,7 @@ void PauseOverlay::Press(int index) {
     case Tile::ConfirmNo:
         confirming = false;
         selected = 2;
+        Announce();
         update();
         break;
     }
@@ -247,6 +263,7 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
     if (selected != before) {
         Sounds::Hover();
     }
+    Announce();
     update();
     event->accept();
 }
@@ -260,6 +277,7 @@ void PauseOverlay::mouseMoveEvent(QMouseEvent* event) {
         focus_player = player;
         selected = tile;
         Sounds::Hover();
+        Announce();
         update();
     }
     setCursor(tile >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
