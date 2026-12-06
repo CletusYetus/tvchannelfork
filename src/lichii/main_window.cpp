@@ -3372,6 +3372,10 @@ bool MainWindow::OnShutdownBegin() {
     if (!emulation_running) {
         return false;
     }
+    // The game runs on to its exit: the pause menu can't resume it.
+    if (pause_overlay) {
+        pause_overlay->close();
+    }
 
     // Closing Lichii itself (e.g. Alt+F4) leaves from fullscreen; only Stop returns to the list.
     if (ui->action_Fullscreen->isChecked() && !close_pending) {
@@ -4994,6 +4998,10 @@ void MainWindow::ToggleFullscreen() {
         // With the other home screens on, F11 switches the main window itself in and out of
         // fullscreen on the home screens. Off, it does nothing there, as before.
         if (UISettings::values.alternate_home_screens.GetValue()) {
+            // The checkable action flipped when it was triggered. It is the next game's
+            // fullscreen, which this doesn't change: flip it back. setChecked doesn't trigger it
+            // again, and what mirrors the action follows.
+            ui->action_Fullscreen->setChecked(!ui->action_Fullscreen->isChecked());
             SetHomeFullscreen(!HomeLooksFullscreen());
         }
         return;
@@ -5322,7 +5330,7 @@ void MainWindow::ApplyLauncherStyle(Settings::LauncherStyle style) {
                         &MainWindow::ResumeSuspended);
                 // The banner's Close game asks first, as Stop does: unsaved progress is lost.
                 connect(channel_home, &Channel::Home::CloseSuspendedRequested, this, [this] {
-                    if (ConfirmShutdownGame()) {
+                    if (!GameExiting() && ConfirmShutdownGame()) {
                         CloseChannelGame();
                     }
                 });
@@ -5421,7 +5429,7 @@ void MainWindow::InitializeClassicStatusBar() {
         }
         return button;
     };
-    classic_status = new ClassicStatus{};
+    classic_status = std::make_unique<ClassicStatus>();
     auto* refresh = new QPushButton();
     refresh->setIcon(QIcon::fromTheme(QStringLiteral("view-refresh")));
     refresh->setObjectName(QStringLiteral("RefreshButton"));
@@ -5702,8 +5710,6 @@ void MainWindow::OpenPauseOverlay() {
     connect(pause_overlay, &Channel::PauseOverlay::ResumeRequested, this,
             &MainWindow::ResumeFromPause);
     connect(pause_overlay, &Channel::PauseOverlay::HomeRequested, this, &MainWindow::SuspendToHome);
-    connect(pause_overlay, &Channel::PauseOverlay::CloseRequested, this,
-            &MainWindow::CloseChannelGame);
     connect(pause_overlay, &Channel::PauseOverlay::ConsoleHomeRequested, this, [this] {
         // Upstream's HOME Button: the game itself gets HOME, after it runs again.
         ResumeFromPause();
@@ -5721,6 +5727,16 @@ void MainWindow::OpenPauseOverlay() {
             pause_overlay->setFocus(Qt::OtherFocusReason);
         }
     };
+    // The menu asked already. A game holding its exit lock is asked about as Stop does.
+    connect(pause_overlay, &Channel::PauseOverlay::CloseRequested, this, [this, around_dialog] {
+        bool close = true;
+        if (QtCommon::system->GetExitLocked()) {
+            around_dialog([this, &close] { close = ConfirmLockedExit(); });
+        }
+        if (close) {
+            CloseChannelGame();
+        }
+    });
     connect(pause_overlay, &Channel::PauseOverlay::SettingsRequested, this,
             [this, around_dialog] { around_dialog([this] { OnConfigure(); }); });
     connect(pause_overlay, &Channel::PauseOverlay::GameSettingsRequested, this,
@@ -5736,6 +5752,10 @@ void MainWindow::OpenPauseOverlay() {
 void MainWindow::ResumeFromPause() {
     if (pause_overlay) {
         pause_overlay->close();
+    }
+    // A game that is exiting already runs to its end; it isn't resumed.
+    if (GameExiting()) {
+        return;
     }
     if (render_window) {
         render_window->activateWindow();
@@ -5760,7 +5780,7 @@ void MainWindow::ResumeWhenButtonsReleased() {
         return;
     }
     resume_timer.stop();
-    if (!emulation_running) {
+    if (!emulation_running || GameExiting()) {
         return;
     }
     guide_was_down = true; // A guide press still held must not reopen the overlay.
@@ -5769,11 +5789,18 @@ void MainWindow::ResumeWhenButtonsReleased() {
 }
 
 void MainWindow::SuspendToHome() {
+    if (!emulation_running || GameExiting()) {
+        if (pause_overlay) {
+            pause_overlay->close();
+        }
+        return;
+    }
+    // With no Channel home to go to, the pause menu stays.
+    if (!channel_home) {
+        return;
+    }
     if (pause_overlay) {
         pause_overlay->close();
-    }
-    if (!emulation_running || !channel_home) {
-        return;
     }
     game_suspended = true;
     // A suspended game never runs in the background: it stays paused and silent.
@@ -5790,7 +5817,7 @@ void MainWindow::SuspendToHome() {
 }
 
 void MainWindow::ResumeSuspended() {
-    if (!emulation_running || !game_suspended) {
+    if (!emulation_running || !game_suspended || GameExiting()) {
         return;
     }
     game_suspended = false;
@@ -5810,7 +5837,7 @@ void MainWindow::CloseChannelGame() {
     if (pause_overlay) {
         pause_overlay->close();
     }
-    if (!emulation_running || shutdown_game_in_progress || shutdown_dialog) {
+    if (!emulation_running || GameExiting()) {
         return;
     }
     // Asked already (the pause menu's own step, or ConfirmShutdownGame for the banner).
@@ -5836,8 +5863,25 @@ void MainWindow::SaveConfigKeepingMute() {
     Settings::values.audio_muted = muted;
 }
 
+bool MainWindow::GameExiting() const {
+    return emulation_running && (shutdown_game_in_progress || shutdown_dialog != nullptr ||
+                                 QtCommon::system->IsShuttingDown());
+}
+
+bool MainWindow::ConfirmLockedExit() {
+    if (!QtCommon::system->GetExitLocked() ||
+        UISettings::values.confirm_before_stopping.GetValue() == ConfirmStop::Ask_Never) {
+        return true;
+    }
+    return ConfirmForceLockedExit();
+}
+
 void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
     using namespace Channel::GameState;
+    // Nothing starts while the open game is exiting.
+    if (GameExiting()) {
+        return;
+    }
     const auto result = Transition(static_cast<State>(channel_game_state), Event::StartOther);
     if (!result.ask_to_switch) {
         OnGameListLoadFile(path, program_id);
@@ -5852,7 +5896,8 @@ void MainWindow::LaunchFromChannel(const QString& path, u64 program_id) {
     if (Spotlight::ConfirmDialog(this, tr("Switch games"),
                                  tr("Close %1 and start %2?").arg(current_game_title, next_title),
                                  tr("Close and start"), QStringLiteral("play"))
-            .exec() != QDialog::Accepted) {
+            .exec() != QDialog::Accepted ||
+        !ConfirmLockedExit()) {
         return;
     }
     if (ConfirmSwitch(State::Suspended).stop_current) {

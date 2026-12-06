@@ -16,6 +16,9 @@
 namespace Channel::Players {
 
 inline constexpr int MaxPlayers = 8;
+// The handheld's record in Settings::values.players. While player 1 plays on the handheld,
+// Settings > Controls keeps player 1 disconnected and the handheld connected.
+inline constexpr std::size_t HandheldIndex = 8;
 
 // Swaps two players' whole records (profile, mapping, controller type and connection), which
 // moves a controller to another player number. Returns false and changes nothing for a bad index.

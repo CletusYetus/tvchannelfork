@@ -376,6 +376,7 @@ int ControllersPage::ActionAt(QPoint position) const {
 }
 
 void ControllersPage::Apply(std::initializer_list<int> players) {
+    ReleaseHandheld(hid_core);
     for (const int index : players) {
         if (auto* controller = hid_core.GetEmulatedControllerByIndex(static_cast<std::size_t>(index))) {
             controller->ReloadFromSettings();
@@ -626,8 +627,31 @@ void ControllersPage::MapKeyboard(int slot) {
             player.controller_type = Settings::ControllerType::ProController;
         }
     }
-    // A player that already uses the keyboard keeps the keys set in Settings > Controls.
+    // A player that already uses the keyboard keeps the keys set in Settings > Controls. Only
+    // the handheld record is a handheld.
+    if (player.controller_type == Settings::ControllerType::Handheld) {
+        player.controller_type = Settings::ControllerType::ProController;
+    }
     player.connected = true;
+}
+
+bool ControllersPage::ReleaseHandheld(Core::HID::HIDCore& hid) {
+    auto& players = Settings::values.players.GetValue();
+    auto& one = players[0];
+    auto& handheld = players[Players::HandheldIndex];
+    if (!one.connected || !handheld.connected) {
+        return false;
+    }
+    if (one.controller_type == Settings::ControllerType::Handheld) {
+        one.controller_type = Settings::ControllerType::ProController;
+    }
+    handheld.connected = false;
+    for (const auto id : {Core::HID::NpadIdType::Handheld, Core::HID::NpadIdType::Player1}) {
+        if (auto* controller = hid.GetEmulatedController(id)) {
+            controller->ReloadFromSettings();
+        }
+    }
+    return true;
 }
 
 void ControllersPage::Join(const std::string& device_params) {

@@ -489,6 +489,11 @@ private:
     void CloseChannelGame();
     // Saves the config with the player's own Mute while a suspended game is muted by Lichii.
     void SaveConfigKeepingMute();
+    // The open game is on its way out (Stop, Close game, closing Lichii): it can't be resumed,
+    // suspended or switched from any more.
+    bool GameExiting() const;
+    // A game holding its exit lock: asks as Stop does, unless Confirm before stopping is Never.
+    bool ConfirmLockedExit();
     void LaunchFromChannel(const QString& path, u64 program_id);
     // Says why the game at path can't start now, as BootGame would, if something holds it back.
     bool BootHeldBack(const QString& path);
@@ -753,7 +758,7 @@ private:
         QPushButton* volume;
         QLabel* message;
     };
-    ClassicStatus* classic_status = nullptr;
+    std::unique_ptr<ClassicStatus> classic_status;
     QTimer status_bar_update_timer;
 
     // Stores what suffix to add to the FPS counter, e.g. Unlocked.

@@ -52,6 +52,9 @@ public:
                        InputCommon::InputSubsystem* input);
     // Connects a player as the keyboard, with the default keys unless it already uses it.
     static void MapKeyboard(int slot);
+    // Player 1 and the handheld are one player. Once player 1 is connected the handheld lets go
+    // of it, as Settings > Controls does when player 1 leaves Handheld. True if it did.
+    static bool ReleaseHandheld(Core::HID::HIDCore& hid);
 
 signals:
     void Changed();

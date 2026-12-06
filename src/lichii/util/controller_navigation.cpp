@@ -93,18 +93,26 @@ void ControllerNavigation::ControllerUpdateStick() {
     const auto controller_type = player1_controller->GetNpadStyleIndex();
     const auto& player1_sticks = player1_controller->GetSticksValues();
     const auto& handheld_sticks = handheld_controller->GetSticksValues();
+    // A disconnected handheld still reads its mapping: it counts only while it is connected.
+    const bool handheld = handheld_controller->IsConnected();
+    // Only the stick that navigates for this controller: the other one moving or letting go
+    // doesn't repeat a held direction.
+    const std::size_t navigating = controller_type == Core::HID::NpadStyleIndex::JoyconRight
+                                       ? Settings::NativeAnalog::RStick
+                                       : Settings::NativeAnalog::LStick;
     bool update = false;
 
     for (std::size_t i = 0; i < player1_sticks.size(); ++i) {
         const Common::Input::StickStatus stick{
-            .left = player1_sticks[i].left || handheld_sticks[i].left,
-            .right = player1_sticks[i].right || handheld_sticks[i].right,
-            .up = player1_sticks[i].up || handheld_sticks[i].up,
-            .down = player1_sticks[i].down || handheld_sticks[i].down,
+            .left = player1_sticks[i].left || (handheld && handheld_sticks[i].left),
+            .right = player1_sticks[i].right || (handheld && handheld_sticks[i].right),
+            .up = player1_sticks[i].up || (handheld && handheld_sticks[i].up),
+            .down = player1_sticks[i].down || (handheld && handheld_sticks[i].down),
         };
         // Trigger only once
-        if (stick.down != stick_values[i].down || stick.left != stick_values[i].left ||
-            stick.right != stick_values[i].right || stick.up != stick_values[i].up) {
+        if (i == navigating &&
+            (stick.down != stick_values[i].down || stick.left != stick_values[i].left ||
+             stick.right != stick_values[i].right || stick.up != stick_values[i].up)) {
             update = true;
         }
         stick_values[i] = stick;

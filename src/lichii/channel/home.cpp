@@ -1427,7 +1427,9 @@ void Home::keyPressEvent(QKeyEvent* event) {
             return;
         }
     }
-    if (hold_source != HoldSource::None) {
+    // A hold is always player 1's: keys the pointer layer sends for other players (their B, L
+    // and R, a directly read pad's d-pad) leave it alone. Player 1's own keys let it go.
+    if (hold_source != HoldSource::None && key_player <= 0) {
         CancelHold();
     }
     const int slot = selected % page_size;
@@ -2189,6 +2191,10 @@ void Home::CheckPlayerOne(bool startup) {
             break;
         }
     }
+    // Player 1 playing on the handheld (set in Settings > Controls) has its controller there.
+    if (players[Players::HandheldIndex].connected && !players[0].connected) {
+        return;
+    }
     const auto& one = players[0];
     const std::string engine = Common::ParamPackage(one.buttons[Settings::NativeButton::A])
                                    .Get("engine", "");
@@ -2230,6 +2236,7 @@ void Home::CheckPlayerOne(bool startup) {
     }
     if (assigned) {
         auto_bindings = bindings(players[0]);
+        ControllersPage::ReleaseHandheld(hid_core);
         if (auto* controller = hid_core.GetEmulatedControllerByIndex(0)) {
             controller->ReloadFromSettings();
         }
