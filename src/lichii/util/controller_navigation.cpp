@@ -3,6 +3,7 @@
 #include "common/settings_input.h"
 #include "hid_core/frontend/emulated_controller.h"
 #include "hid_core/hid_core.h"
+#include "lichii/channel/players.h"
 #include "lichii/util/controller_navigation.h"
 
 namespace {
@@ -168,18 +169,33 @@ void ControllerNavigation::ControllerUpdateStick() {
         }
         stick_values[i] = stick;
     }
+    const auto before = record_sticks;
+    record_sticks[0] = player1_sticks;
+    record_sticks[1] = handheld_sticks;
 
     if (!update) {
         return;
     }
-    const auto moved = [](const Common::Input::StickStatus& stick) {
-        return stick.left || stick.right || stick.up || stick.down;
+    // The records that hold the direction sent, and which of them newly do.
+    using Held = bool Common::Input::StickStatus::*;
+    using Channel::Players::StickDirection;
+    const auto send = [&](Qt::Key key, Held held, StickDirection direction) {
+        int records = 0;
+        for (const std::size_t record : {std::size_t{0}, std::size_t{1}}) {
+            const auto& now = (record == 0 ? player1_sticks : handheld_sticks)[navigating];
+            const auto& was = before[record][navigating];
+            if (!(record == 0 ? player1 : handheld) || !(now.*held)) {
+                continue;
+            }
+            records |= 1 << record;
+            if (Channel::Players::NewHold(was.*held, true, was.x.value, was.y.value, now.x.value,
+                                          now.y.value)) {
+                records |= 4 << record;
+            }
+        }
+        Send(key, StickInput(navigating, static_cast<int>(direction)), records);
     };
-    const int records = (player1 && moved(player1_sticks[navigating]) ? 1 : 0) |
-                        (handheld && moved(handheld_sticks[navigating]) ? 2 : 0);
-    const auto send = [&](Qt::Key key) {
-        Send(key, static_cast<int>(Settings::NativeButton::NumButtons + navigating), records);
-    };
+    using Status = Common::Input::StickStatus;
 
     switch (controller_type) {
     case Core::HID::NpadStyleIndex::Fullkey:
@@ -187,55 +203,55 @@ void ControllerNavigation::ControllerUpdateStick() {
     case Core::HID::NpadStyleIndex::Handheld:
     case Core::HID::NpadStyleIndex::GameCube:
         if (stick_values[Settings::NativeAnalog::LStick].down) {
-            send(Qt::Key_Down);
+            send(Qt::Key_Down, &Status::down, StickDirection::Down);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].left) {
-            send(Qt::Key_Left);
+            send(Qt::Key_Left, &Status::left, StickDirection::Left);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].right) {
-            send(Qt::Key_Right);
+            send(Qt::Key_Right, &Status::right, StickDirection::Right);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].up) {
-            send(Qt::Key_Up);
+            send(Qt::Key_Up, &Status::up, StickDirection::Up);
             return;
         }
         break;
     case Core::HID::NpadStyleIndex::JoyconLeft:
         if (stick_values[Settings::NativeAnalog::LStick].left) {
-            send(Qt::Key_Down);
+            send(Qt::Key_Down, &Status::left, StickDirection::Left);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].up) {
-            send(Qt::Key_Left);
+            send(Qt::Key_Left, &Status::up, StickDirection::Up);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].down) {
-            send(Qt::Key_Right);
+            send(Qt::Key_Right, &Status::down, StickDirection::Down);
             return;
         }
         if (stick_values[Settings::NativeAnalog::LStick].right) {
-            send(Qt::Key_Up);
+            send(Qt::Key_Up, &Status::right, StickDirection::Right);
             return;
         }
         break;
     case Core::HID::NpadStyleIndex::JoyconRight:
         if (stick_values[Settings::NativeAnalog::RStick].right) {
-            send(Qt::Key_Down);
+            send(Qt::Key_Down, &Status::right, StickDirection::Right);
             return;
         }
         if (stick_values[Settings::NativeAnalog::RStick].down) {
-            send(Qt::Key_Left);
+            send(Qt::Key_Left, &Status::down, StickDirection::Down);
             return;
         }
         if (stick_values[Settings::NativeAnalog::RStick].up) {
-            send(Qt::Key_Right);
+            send(Qt::Key_Right, &Status::up, StickDirection::Up);
             return;
         }
         if (stick_values[Settings::NativeAnalog::RStick].left) {
-            send(Qt::Key_Up);
+            send(Qt::Key_Up, &Status::left, StickDirection::Left);
             return;
         }
         break;

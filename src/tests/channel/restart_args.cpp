@@ -47,3 +47,22 @@ TEST_CASE("A restart starts no content", "[channel][restart]") {
     REQUIRE(RestartArguments({"-fc", "my.ini"}) == Args{"-fc", "my.ini"});
     REQUIRE(RestartArguments({"-hv"}).empty());
 }
+
+TEST_CASE("A restart reads options as the instance did", "[channel][restart]") {
+    using Channel::RestartArguments;
+    // Qt takes its options out before Lichii reads the rest, so they are kept wherever they are,
+    // and -p reads the game's arguments from what is left.
+    REQUIRE(RestartArguments({"--program", "-platform", "xcb", "launch-args", "-f"}) ==
+            Args{"-platform", "xcb", "-f"});
+    REQUIRE(RestartArguments({"-platform", "xcb", "--program", "launch-args", "-f"}) ==
+            Args{"-platform", "xcb", "-f"});
+    REQUIRE(RestartArguments({"-p", "-style", "fusion", "value", "args", "-f"}) ==
+            Args{"-style", "fusion", "-f"});
+    // A long option by an unambiguous beginning of its name, as the parser takes it.
+    REQUIRE(RestartArguments({"--ga=game.nsp", "--us=1", "--us", "2", "-f"}) == Args{"-f"});
+    REQUIRE(RestartArguments({"--pro", "args", "-f"}) == Args{"-f"});
+    REQUIRE(RestartArguments({"--full", "--conf=my.ini", "--sing"}) ==
+            Args{"--full", "--conf=my.ini", "--sing"});
+    // One several names begin with is rejected by the parser, and not passed on.
+    REQUIRE(RestartArguments({"--n", "--clear-nup", "-f"}) == Args{"-f"});
+}

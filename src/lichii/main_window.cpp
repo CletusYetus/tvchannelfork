@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <bit>
 #include <tuple>
 #include <utility>
 #include <QStackedLayout>
@@ -336,9 +337,8 @@ static inline void ApplyWindowsTitleBarDarkMode(HWND hwnd, bool enabled) {
     // 35 = DWMWA_CAPTION_COLOR: the Lichii window colour, so the title bar matches the dialog.
     // The Basic window's classic look keeps the system's (DWMWA_COLOR_DEFAULT).
     const QColor window = Spotlight::Color::Window();
-    const COLORREF caption = UISettings::ClassicWindow()
-                                 ? 0xFFFFFFFF
-                                 : RGB(window.red(), window.green(), window.blue());
+    const COLORREF caption =
+        UISettings::ClassicWindow() ? 0xFFFFFFFF : RGB(window.red(), window.green(), window.blue());
     DwmSetWindowAttribute(hwnd, 35, &caption, sizeof(caption));
     // 20 = Win11/21H2+
     if (SUCCEEDED(DwmSetWindowAttribute(hwnd, 20, &val, sizeof(val))))
@@ -5962,6 +5962,16 @@ void MainWindow::ResumeWhenButtonsReleased() {
     // A button that can press Resume (A, a single Joy-Con's own button for Enter, the logo
     // button) is waited for however long it is held: the game would get that press. Any other
     // held button (a stick left tilted, say) holds the game back 1.5 s at most.
+    // What a TAS script holds is the script's, not a press of Resume: the paused game shows no
+    // frames to move the script on, so it would hold the wait open. It is left out of the presses
+    // (a held button still waits 1.5 s at most), stopped or not, until the script lets go.
+    using InputCommon::TasInput::TasButton;
+    const auto* tas = input_subsystem->GetTas();
+    const auto scripted = [tas](std::size_t player, TasButton button) {
+        const PadIdentifier identifier{.guid = Common::UUID{}, .port = player, .pad = 0};
+        return tas != nullptr &&
+               tas->GetButton(identifier, std::countr_zero(static_cast<u64>(button)));
+    };
     bool pressing = false;
     bool held = false;
     for (std::size_t i = 0; i <= 8; ++i) {
@@ -5969,13 +5979,22 @@ void MainWindow::ResumeWhenButtonsReleased() {
         if (controller && controller->IsConnected()) {
             const u64 buttons = static_cast<u64>(controller->GetNpadButtons().raw);
             // The native buttons A to DDown are the npad bits of the same number.
-            u64 presses = 1ULL << Settings::NativeButton::A;
-            if (const auto enter =
-                    ControllerNavigation::EnterButton(controller->GetNpadStyleIndex());
-                enter <= Settings::NativeButton::DDown) {
-                presses |= 1ULL << enter;
+            u64 presses = 0;
+            const auto press_with = [&](Settings::NativeButton::Values button,
+                                        TasButton tas_button) {
+                if (!scripted(i, tas_button)) {
+                    presses |= 1ULL << button;
+                }
+            };
+            press_with(Settings::NativeButton::A, TasButton::BUTTON_A);
+            const auto enter = ControllerNavigation::EnterButton(controller->GetNpadStyleIndex());
+            if (enter == Settings::NativeButton::X) {
+                press_with(enter, TasButton::BUTTON_X);
+            } else if (enter == Settings::NativeButton::DDown) {
+                press_with(enter, TasButton::BUTTON_DOWN);
             }
-            pressing |= (buttons & presses) != 0 || controller->GetHomeButtons().home != 0;
+            pressing |= (buttons & presses) != 0 || (controller->GetHomeButtons().home != 0 &&
+                                                     !scripted(i, TasButton::BUTTON_HOME));
             held |= buttons != 0;
         }
     }

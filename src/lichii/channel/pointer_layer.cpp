@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -21,6 +22,7 @@
 #include "lichii/channel/dialog_keys.h"
 #include "lichii/channel/players.h"
 #include "lichii/channel/pointer_layer.h"
+#include "lichii/util/controller_navigation.h"
 
 namespace Channel {
 
@@ -319,6 +321,7 @@ struct Input {
     float pitch = 0; // Turns per second.
     float left_x = 0, left_y = 0, right_x = 0, right_y = 0;
     std::string source; // Which controller this is, so a slot changing hands is noticed.
+    u64 held = 0;       // What the controller holds, buttons another player owns included.
 };
 
 std::string EngineOf(const Settings::PlayerInput& player) {
@@ -377,18 +380,26 @@ bool OwnsItsController(const std::array<Settings::PlayerInput, 10>& players,
 
 bool PointerLayer::NavigationKeyOwned(int input, int records) {
     constexpr int buttons = Settings::NativeButton::NumButtons;
-    if (records == 0 || input < 0 || input >= buttons + Settings::NativeAnalog::NumAnalogs) {
+    constexpr int sticks = ControllerNavigation::StickInput(Settings::NativeAnalog::NumAnalogs, 0);
+    if ((records & 3) == 0 || input < 0 || input >= sticks) {
         return true;
     }
     const auto& players = Settings::values.players.GetValue();
-    const auto own = [&](std::size_t record) {
+    const auto own = [&](std::size_t record, bool new_hold) {
         const auto& player = players[record];
-        const std::string& binding =
-            input < buttons ? player.buttons[static_cast<std::size_t>(input)]
-                            : player.analogs[static_cast<std::size_t>(input - buttons)];
-        return !Players::ReadsOthersPad(players, 0, binding, Settings::NativeButton::A);
+        if (input < buttons) {
+            return !Players::ReadsOthersPad(players, 0,
+                                            player.buttons[static_cast<std::size_t>(input)],
+                                            Settings::NativeButton::A);
+        }
+        // A stick's key: the direction that sent it (in StickDirection's order).
+        const auto stick = static_cast<std::size_t>((input - buttons) / 4);
+        const auto direction = static_cast<Players::StickDirection>((input - buttons) % 4);
+        return Players::StickKeyActs(players, 0, player.analogs[stick], direction, new_hold,
+                                     Settings::NativeButton::A);
     };
-    return ((records & 1) != 0 && own(0)) || ((records & 2) != 0 && own(HandheldIndex));
+    return ((records & 1) != 0 && own(0, (records & 4) != 0)) ||
+           ((records & 2) != 0 && own(HandheldIndex, (records & 8) != 0));
 }
 
 void PointerLayer::Poll() {
@@ -460,6 +471,7 @@ void PointerLayer::Poll() {
             return Players::ReadsOthersPad(settings_players, i, binding, Settings::NativeButton::A);
         };
         u64 buttons = static_cast<u64>(controller->GetNpadButtons().raw);
+        in.held = buttons;
         // The native buttons A to DDown are the npad bits of the same number.
         for (std::size_t b = 0; b <= Settings::NativeButton::DDown; ++b) {
             if (((buttons >> b) & 1) != 0 && others(record.buttons[b])) {
@@ -480,18 +492,17 @@ void PointerLayer::Poll() {
         in.gyro_seen = gyro.Length() > 1e-5f;
         in.yaw = gyro.elems[2];
         in.pitch = gyro.elems[0];
+        // A stick moves in the directions this player's own bindings move it: of a stick made
+        // from buttons, a direction on another player's controller is left out, and a modifier
+        // there doesn't change how far it moves.
         const auto sticks = controller->GetSticks();
-        const auto stick_moves = [&](const auto& stick, std::size_t analog) {
-            return (stick.x != 0 || stick.y != 0) && !others(record.analogs[analog]);
+        const auto own_stick = [&](const auto& stick, std::size_t analog) {
+            return Players::OwnStickPosition(
+                settings_players, i, record.analogs[analog], static_cast<float>(stick.x) / StickMax,
+                static_cast<float>(stick.y) / StickMax, Settings::NativeButton::A);
         };
-        if (stick_moves(sticks.left, Settings::NativeAnalog::LStick)) {
-            in.left_x = static_cast<float>(sticks.left.x) / StickMax;
-            in.left_y = static_cast<float>(sticks.left.y) / StickMax;
-        }
-        if (stick_moves(sticks.right, Settings::NativeAnalog::RStick)) {
-            in.right_x = static_cast<float>(sticks.right.x) / StickMax;
-            in.right_y = static_cast<float>(sticks.right.y) / StickMax;
-        }
+        std::tie(in.left_x, in.left_y) = own_stick(sticks.left, Settings::NativeAnalog::LStick);
+        std::tie(in.right_x, in.right_y) = own_stick(sticks.right, Settings::NativeAnalog::RStick);
         // A free pad may join a player on the keyboard alone: not one whose sticks, buttons or
         // motion read a controller too.
         const std::string engine = EngineOf(settings_players[feed]);
@@ -543,6 +554,7 @@ void PointerLayer::Poll() {
         inputs[s] = Input{true,       true,        pad.buttons,  pad.has_gyro, pad.yaw,
                           pad.pitch,  pad.left_x,  pad.left_y,   pad.right_x,  pad.right_y};
         inputs[s].source = "pad:" + pad.guid + ":" + pad.guid2 + ":" + std::to_string(pad.port);
+        inputs[s].held = pad.buttons;
     };
     std::vector<int> owners;
     owners.reserve(snapshot.size());
@@ -577,8 +589,11 @@ void PointerLayer::Poll() {
         // Another controller took this slot: what it holds now isn't a new press.
         const bool fresh = prime || player.source != in.source;
         player.source = in.source;
-        u64 pressed = fresh ? 0 : (buttons & ~player.buttons);
+        // Nor is a button that was held while another player owned it (left out of `buttons`)
+        // and became this player's: it presses once it is let go and pressed again.
+        u64 pressed = fresh ? 0 : (buttons & ~player.held);
         player.buttons = buttons;
+        player.held = in.held;
         if (joining && in.direct) {
             player.nav_key = 0;
             continue;

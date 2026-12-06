@@ -88,6 +88,9 @@ private:
         std::deque<QPointF> trail;
         QPointer<QWidget> hover_target; // The widget the pointer last hovered.
         u64 buttons = 0;
+        // What the controller held, buttons another player owned included: one becoming this
+        // player's while held isn't a press.
+        u64 held = 0;
         std::string source; // The controller `buttons` came from.
         qint64 recentre_since = -1;
         qint64 last_motion = 0;

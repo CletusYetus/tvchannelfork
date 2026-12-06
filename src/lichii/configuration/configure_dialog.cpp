@@ -2984,18 +2984,16 @@ void ConfigureDialog::BuildGeneral(int general, int controls) {
     interface_style->setEnabled(!game_running);
     // Nor can they be turned off under it: the open game's tile and Resume are on that home.
     alternate_home_screens->setEnabled(!game_running);
-    settings_page->AddAdvancedRow(general, QStringLiteral("alternate_home_screens"),
-                                  tr("Other home screens"),
-                                  game_running
-                                      ? tr("Close the game to change the home screens")
-                                      : tr("Offer the Basic window and the Channel TV home "
-                                           "besides Lichii's own"),
-                                  SettingsPage::BindToggle(alternate_home_screens));
-    auto* interface_row = SettingsPage::RowOf(settings_page->AddAdvancedRow(
-        general, QStringLiteral("interface_style"), tr("Interface"),
-        game_running ? tr("Close the game to change the home screen")
-                     : tr("Basic, Lichii or Channel home screen"),
-        interface_style));
+    settings_page->AddAdvancedRow(
+        general, QStringLiteral("alternate_home_screens"), tr("Other home screens"),
+        game_running ? tr("Close the game to change the home screens")
+                     : tr("Offer the Basic window and the Channel TV home besides Lichii's own"),
+        SettingsPage::BindToggle(alternate_home_screens));
+    auto* interface_row = SettingsPage::RowOf(
+        settings_page->AddAdvancedRow(general, QStringLiteral("interface_style"), tr("Interface"),
+                                      game_running ? tr("Close the game to change the home screen")
+                                                   : tr("Basic, Lichii or Channel home screen"),
+                                      interface_style));
     // With the other home screens off, Lichii's home is the only one, so there's nothing to pick.
     // sourceVisible keeps the page's search filter from showing the row again.
     const auto show_interface = [interface_row](bool on) {

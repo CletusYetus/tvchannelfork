@@ -293,16 +293,22 @@ TEST_CASE("A pad binding acts for the pad's owner only", "[channel][players]") {
     REQUIRE(PadOwner(players, "y", "0", 0) == -1); // no connected record reads pad Y
     // The same model on another port is another pad.
     REQUIRE_FALSE(ReadsOthersPad(players, 0, "engine:sdl,port:1,guid:x,button:3", 0));
-    // A stick made from buttons: a direction on another player's pad counts, the modifier
-    // alone moves nothing.
-    REQUIRE(ReadsOthersPad(players, 0,
-                           "engine:analog_from_button,up:engine$0sdl$1port$00$1guid$0x$1button$03,"
-                           "down:engine$0keyboard$1code$083",
-                           0));
-    REQUIRE_FALSE(ReadsOthersPad(players, 0,
-                                 "engine:analog_from_button,up:engine$0keyboard$1code$087,"
-                                 "modifier:engine$0sdl$1port$00$1guid$0x$1button$03",
-                                 0));
+    // A stick made from buttons is another player's when every direction it sets is: a direction
+    // on a key still moves it, in that direction only.
+    const std::string up_on_x =
+        "engine:analog_from_button,up:engine$0sdl$1port$00$1guid$0x$1button$03";
+    REQUIRE(ReadsOthersPad(players, 0, up_on_x, 0));
+    const std::string mixed = up_on_x + ",down:engine$0keyboard$1code$083";
+    REQUIRE_FALSE(ReadsOthersPad(players, 0, mixed, 0));
+    const auto parts = Channel::Players::OthersStickParts(players, 0, mixed, 0);
+    REQUIRE(parts.up);
+    REQUIRE_FALSE(parts.down);
+    REQUIRE_FALSE(parts.modifier);
+    // Its modifier alone moves nothing, but scales the stick (see the stick keys below).
+    const std::string modifier_on_x = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                                      "modifier:engine$0sdl$1port$00$1guid$0x$1button$03";
+    REQUIRE_FALSE(ReadsOthersPad(players, 0, modifier_on_x, 0));
+    REQUIRE(Channel::Players::OthersStickParts(players, 0, modifier_on_x, 0).modifier);
     // Player 2 released: player 1's binding is the only one reading pad X, which is its own.
     players[1].connected = 0;
     REQUIRE(PadOwner(players, "x", "0", 0) == 0);
@@ -327,6 +333,70 @@ TEST_CASE("A pad binding acts for the pad's owner only", "[channel][players]") {
     REQUIRE(ActsFor(players, 1, players[1], 0));
     players[1].buttons[1] = "[empty]";
     REQUIRE_FALSE(ActsFor(players, 1, players[1], 0));
+}
+
+TEST_CASE("A stick acts for its owner in its own directions", "[channel][players]") {
+    using Channel::Players::NewHold;
+    using Channel::Players::OwnStickPosition;
+    using Channel::Players::StickDirection;
+    using Channel::Players::StickKeyActs;
+    struct Record {
+        std::array<std::string, 16> buttons;
+        std::array<std::string, 2> analogs;
+        std::array<std::string, 2> motions;
+        std::size_t connected = 0; // As wide as the strings' alignment: no padding.
+    };
+    std::array<Record, 10> players{};
+    // Player 2 owns pad X by its A.
+    players[0].connected = 1;
+    players[0].buttons[0] = "engine:keyboard,code:65";
+    players[1].connected = 1;
+    players[1].buttons[0] = "engine:sdl,port:0,guid:x,button:0";
+
+    // Player 1's stick: up on W, right on player 2's pad.
+    const std::string mixed = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                              "right:engine$0sdl$1port$00$1guid$0x$1button$014";
+    // W alone: up, newly held, moves the menu.
+    REQUIRE(NewHold(false, true, 0.0f, 0.0f, 0.0f, 1.0f));
+    REQUIRE(StickKeyActs(players, 0, mixed, StickDirection::Up, true, 0));
+    // Player 2's right, while W is held, sends right: player 2's, not player 1's.
+    REQUIRE(NewHold(false, true, 0.0f, 1.0f, 0.707f, 0.707f));
+    REQUIRE_FALSE(StickKeyActs(players, 0, mixed, StickDirection::Right, true, 0));
+    // Player 2 letting go of right sends up again, held all along: not a press of player 1's.
+    REQUIRE_FALSE(NewHold(true, true, 0.707f, 0.707f, 0.0f, 1.0f));
+    REQUIRE_FALSE(StickKeyActs(players, 0, mixed, StickDirection::Up, false, 0));
+    // The pointer: right is left out, up stays.
+    REQUIRE(OwnStickPosition(players, 0, mixed, 0.707f, 0.707f, 0) ==
+            std::pair<float, float>{0.0f, 0.707f});
+    REQUIRE(OwnStickPosition(players, 0, mixed, -1.0f, 0.0f, 0) ==
+            std::pair<float, float>{-1.0f, 0.0f});
+
+    // Player 1's stick: up on W, the modifier on player 2's pad (scale 0.5).
+    const std::string modifier = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                                 "modifier:engine$0sdl$1port$00$1guid$0x$1button$04";
+    // W held, player 2 presses the modifier: the stick halves to 0.5, at the threshold a
+    // direction is held above, so up is let go and no key is sent. Player 2 lets go: up again,
+    // in the same direction, only longer: no new hold, so no key for player 1.
+    REQUIRE_FALSE(NewHold(false, true, 0.0f, 0.5f, 0.0f, 1.0f));
+    REQUIRE_FALSE(StickKeyActs(players, 0, modifier, StickDirection::Up, false, 0));
+    // W pressed alone still moves the menu.
+    REQUIRE(StickKeyActs(players, 0, modifier, StickDirection::Up, true, 0));
+    // The pointer moves as far as without the modifier.
+    REQUIRE(OwnStickPosition(players, 0, modifier, 0.0f, 0.5f, 0) ==
+            std::pair<float, float>{0.0f, 1.0f});
+
+    // A stick without parts on another player's pad counts as before, held or new.
+    const std::string own = "engine:analog_from_button,up:engine$0keyboard$1code$087,"
+                            "modifier:engine$0keyboard$1code$016";
+    REQUIRE(StickKeyActs(players, 0, own, StickDirection::Up, false, 0));
+    // A pad's own stick: its owner's, all of it.
+    const std::string pad_stick = "engine:sdl,port:0,guid:x,axis_x:0,axis_y:1";
+    REQUIRE_FALSE(StickKeyActs(players, 0, pad_stick, StickDirection::Up, true, 0));
+    REQUIRE(StickKeyActs(players, 1, pad_stick, StickDirection::Up, false, 0));
+    REQUIRE(OwnStickPosition(players, 0, pad_stick, 0.3f, 0.4f, 0) ==
+            std::pair<float, float>{0.0f, 0.0f});
+    // A direction turned the other way round is a new hold.
+    REQUIRE(NewHold(false, true, 0.0f, 1.0f, 0.0f, -1.0f));
 }
 
 TEST_CASE("Disconnect and first free slot", "[channel][players]") {

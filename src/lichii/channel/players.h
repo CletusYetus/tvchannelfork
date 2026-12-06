@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -245,29 +246,142 @@ int PadOwner(const std::array<Player, N>& players, std::string_view guid, std::s
                    [&](const Player& player) { return UsesController(player, guid, {}, port); });
 }
 
+// Whether one input (a button, axis or motion of one device, not a stick made from buttons) reads
+// a game controller that acts for another player than `player` (PadOwner).
+template <typename Player, std::size_t N>
+bool InputReadsOthersPad(const std::array<Player, N>& players, int player, std::string_view input,
+                         std::size_t a) {
+    if (!IsPadBinding(input)) {
+        return false;
+    }
+    const int owner = PadOwner(players, ParamValue(input, "guid"), ParamValue(input, "port"), a);
+    return owner >= 0 && owner != player;
+}
+
+// The parts of a stick made from buttons that read a game controller acting for another player
+// (InputReadsOthersPad): each direction, and the modifier. None for any other binding.
+struct StickParts {
+    bool up = false;
+    bool down = false;
+    bool left = false;
+    bool right = false;
+    bool modifier = false;
+};
+
+template <typename Player, std::size_t N>
+StickParts OthersStickParts(const std::array<Player, N>& players, int player,
+                            std::string_view stick, std::size_t a) {
+    StickParts parts;
+    if (!HasParam(stick, "engine", "analog_from_button")) {
+        return parts;
+    }
+    const auto others = [&](std::string_view part) {
+        const std::string input = Unescape(ParamValue(stick, part));
+        return InputReadsOthersPad(players, player, input, a);
+    };
+    parts.up = others("up");
+    parts.down = others("down");
+    parts.left = others("left");
+    parts.right = others("right");
+    parts.modifier = others("modifier");
+    return parts;
+}
+
 // Whether a binding of player `player`'s record reads a game controller that acts for another
-// player (PadOwner): what it reads is that player's, so it acts for this one on no route. Of a
-// stick made from buttons only the directions count: its modifier moves nothing by itself.
+// player (PadOwner): what it reads is that player's, so it acts for this one on no route. A stick
+// made from buttons does when every direction it sets does: one on this player's own keys or pad
+// still moves it, for the directions OthersStickParts leaves to it.
 template <typename Player, std::size_t N>
 bool ReadsOthersPad(const std::array<Player, N>& players, int player, std::string_view binding,
                     std::size_t a) {
-    const auto others = [&](std::string_view input) {
-        if (!IsPadBinding(input)) {
+    if (!HasParam(binding, "engine", "analog_from_button")) {
+        return InputReadsOthersPad(players, player, binding, a);
+    }
+    bool set = false;
+    for (const std::string_view part : {"up", "down", "left", "right"}) {
+        const std::string input = Unescape(ParamValue(binding, part));
+        if (input.empty() || input == "[empty]") {
+            continue;
+        }
+        if (!InputReadsOthersPad(players, player, input, a)) {
             return false;
         }
-        const int owner =
-            PadOwner(players, ParamValue(input, "guid"), ParamValue(input, "port"), a);
-        return owner >= 0 && owner != player;
-    };
-    if (!HasParam(binding, "engine", "analog_from_button")) {
-        return others(binding);
+        set = true;
     }
-    for (const std::string_view part : {"up", "down", "left", "right"}) {
-        if (others(Unescape(ParamValue(binding, part)))) {
-            return true;
+    return set;
+}
+
+// A direction of a stick, as the controller navigation reports which one sent a key.
+enum class StickDirection { Up, Down, Left, Right };
+
+// Whether a record's stick newly holds a direction: held now and not before, and not only
+// because the stick changed length in the same direction, as the modifier of a stick made from
+// buttons makes it, pressed or let go, across the threshold a direction is held at.
+inline bool NewHold(bool held_before, bool held, float x_before, float y_before, float x, float y) {
+    if (!held || held_before) {
+        return false;
+    }
+    const float length_before = std::hypot(x_before, y_before);
+    const float length = std::hypot(x, y);
+    if (length_before == 0.0f || length == 0.0f) {
+        return true;
+    }
+    const float cross = x_before * y - y_before * x;
+    const float dot = x_before * x + y_before * y;
+    return dot <= 0.0f || std::abs(cross) > 1e-3f * length_before * length;
+}
+
+// Whether a key a stick sent for `direction` acts for player `player`: the stick's binding for that
+// direction doesn't read another player's controller. While any part of a stick made from buttons
+// does, only a new hold of the direction counts (`new_hold`, see NewHold): not one held on while
+// another player's part changed, a direction or the modifier that scales the stick.
+template <typename Player, std::size_t N>
+bool StickKeyActs(const std::array<Player, N>& players, int player, std::string_view stick,
+                  StickDirection direction, bool new_hold, std::size_t a) {
+    if (!HasParam(stick, "engine", "analog_from_button")) {
+        return !InputReadsOthersPad(players, player, stick, a);
+    }
+    const StickParts parts = OthersStickParts(players, player, stick, a);
+    const bool others_direction = direction == StickDirection::Up     ? parts.up
+                                  : direction == StickDirection::Down ? parts.down
+                                  : direction == StickDirection::Left ? parts.left
+                                                                      : parts.right;
+    if (others_direction) {
+        return false;
+    }
+    return new_hold || !(parts.up || parts.down || parts.left || parts.right || parts.modifier);
+}
+
+// Where a stick at (x, y) (each -1 to 1) points for player `player`: of a stick made from buttons,
+// the directions on another player's controller are left out and a modifier there doesn't scale
+// it; any other stick on another player's controller doesn't move.
+template <typename Player, std::size_t N>
+std::pair<float, float> OwnStickPosition(const std::array<Player, N>& players, int player,
+                                         std::string_view stick, float x, float y, std::size_t a) {
+    if (!HasParam(stick, "engine", "analog_from_button")) {
+        if (InputReadsOthersPad(players, player, stick, a)) {
+            return {0.0f, 0.0f};
         }
+        return {x, y};
     }
-    return false;
+    const StickParts parts = OthersStickParts(players, player, stick, a);
+    if (const float length = std::hypot(x, y); parts.modifier && length > 0.0f) {
+        x /= length;
+        y /= length;
+    }
+    if (parts.right) {
+        x = std::min(x, 0.0f);
+    }
+    if (parts.left) {
+        x = std::max(x, 0.0f);
+    }
+    if (parts.up) {
+        y = std::min(y, 0.0f);
+    }
+    if (parts.down) {
+        y = std::max(y, 0.0f);
+    }
+    return {x, y};
 }
 
 // Whether `record` acts for player `player` through any binding: one that is set and doesn't

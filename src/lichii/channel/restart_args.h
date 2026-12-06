@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Channel {
@@ -18,7 +19,10 @@ namespace Channel {
 // Lichii's options for how it runs (-c, -d, -f, -i, -m, -n, -s, -x, --display). Left out: the
 // game (a path, -g, anything after "--"), -p and the game's arguments, -qlaunch, -hlaunch,
 // -setup, the NUP jobs, -h and -v, and -u (the user may have switched user since, and the choice
-// is saved). `args` must be as given, before QApplication takes its own options out.
+// is saved). `args` must be as given, before QApplication takes its own options out. They are read
+// as the instance read them: Qt's options and their values first, wherever they are (as main's
+// WithoutQtArguments takes them out), then what is left as Core::ParseLaunchParams reads it, a long
+// option by its full name or an unambiguous beginning of one.
 inline std::vector<std::string> RestartArguments(const std::vector<std::string>& args) {
     static constexpr std::array<std::string_view, 16> qt_with_value{
         "-platform", "-platformpluginpath", "-platformtheme", "-plugin", "-qwindowgeometry",
@@ -68,19 +72,45 @@ inline std::vector<std::string> RestartArguments(const std::vector<std::string>&
         return std::find(list.begin(), list.end(), name) != list.end();
     };
 
-    std::vector<std::string> out;
+    // What is kept, by where it was in `args`.
+    std::vector<std::pair<std::size_t, std::string>> kept;
+    // Qt reads its options with one dash or two, a value after "=" or as the next token, before
+    // Core reads anything: they're kept whatever comes before or after them.
+    std::vector<std::size_t> rest;
+    for (std::size_t q = 0; q < args.size(); ++q) {
+        std::string_view name = args[q];
+        if (name.starts_with("--")) {
+            name.remove_prefix(1);
+        }
+        const std::size_t equals = name.find('=');
+        if (contains(qt_flags, name)) {
+            kept.emplace_back(q, args[q]);
+            continue;
+        }
+        if (contains(qt_with_value, name.substr(0, equals))) {
+            kept.emplace_back(q, args[q]);
+            if (equals == std::string_view::npos && q + 1 < args.size()) {
+                ++q;
+                kept.emplace_back(q, args[q]);
+            }
+            continue;
+        }
+        rest.push_back(q);
+    }
+
     std::size_t i = 0;
+    const auto keep = [&](std::string token) { kept.emplace_back(rest[i], std::move(token)); };
     // The token after an option: kept with it, or left out with it.
-    const auto take_next = [&](bool keep) {
-        if (i + 1 < args.size()) {
+    const auto take_next = [&](bool keep_it) {
+        if (i + 1 < rest.size()) {
             ++i;
-            if (keep) {
-                out.push_back(args[i]);
+            if (keep_it) {
+                keep(args[rest[i]]);
             }
         }
     };
-    for (; i < args.size(); ++i) {
-        const std::string& arg = args[i];
+    for (; i < rest.size(); ++i) {
+        const std::string& arg = args[rest[i]];
         if (arg == "--") {
             break; // Only paths follow.
         }
@@ -90,45 +120,45 @@ inline std::vector<std::string> RestartArguments(const std::vector<std::string>&
         if (arg == "-hlaunch" || arg == "-qlaunch" || arg == "-setup") {
             continue;
         }
-        // Qt reads its options with one dash or two, a value after "=" or as the next token.
-        std::string_view name = arg;
-        if (name.starts_with("--")) {
-            name.remove_prefix(1);
-        }
-        const std::size_t equals = name.find('=');
-        const std::string_view key = name.substr(0, equals);
-        if (contains(qt_flags, key)) {
-            out.push_back(arg);
-            continue;
-        }
-        if (contains(qt_with_value, key)) {
-            out.push_back(arg);
-            if (equals == std::string_view::npos) {
-                take_next(true);
-            }
-            continue;
-        }
+        const std::size_t equals = arg.find('=');
         if (arg.starts_with("--")) {
-            const std::string_view long_name = key.substr(1);
-            const auto it = std::find_if(options.begin(), options.end(),
-                                         [&](const Option& o) { return o.name == long_name; });
-            if (it == options.end()) {
-                out.push_back(arg); // Not one of Lichii's: passed on as it came.
+            const std::string_view long_name = std::string_view{arg}.substr(2, equals - 2);
+            // The full name, else the only option whose name begins so. A beginning several
+            // names share is rejected by the parser, which reads nothing more of it.
+            const Option* option = nullptr;
+            for (const Option& o : options) {
+                if (o.name == long_name) {
+                    option = &o;
+                    break;
+                }
+            }
+            if (option == nullptr && !long_name.empty()) {
+                const auto begins = [&](const Option& o) { return o.name.starts_with(long_name); };
+                const auto matches = std::count_if(options.begin(), options.end(), begins);
+                if (matches > 1) {
+                    continue;
+                }
+                if (matches == 1) {
+                    option = &*std::find_if(options.begin(), options.end(), begins);
+                }
+            }
+            if (option == nullptr) {
+                keep(arg); // Not one of Lichii's: passed on as it came.
                 continue;
             }
-            if (it->keep) {
-                out.push_back(arg);
+            if (option->keep) {
+                keep(arg);
             }
-            if (it->value == Value::Required && equals == std::string_view::npos) {
-                take_next(it->keep);
+            if (option->value == Value::Required && equals == std::string::npos) {
+                take_next(option->keep);
             }
-            if (it->takes_next) {
-                take_next(it->keep);
+            if (option->takes_next) {
+                take_next(option->keep);
             }
             continue;
         }
         // Short options, possibly several in one token ("-fn"), the last with its value.
-        std::string kept = "-";
+        std::string shorts = "-";
         bool value_next = false;
         bool value_kept = false;
         bool next_too = false;
@@ -137,12 +167,12 @@ inline std::vector<std::string> RestartArguments(const std::vector<std::string>&
             const auto it = std::find_if(options.begin(), options.end(),
                                          [&](const Option& o) { return o.short_name == arg[c]; });
             if (it == options.end()) {
-                kept += arg[c]; // Not one of Lichii's.
+                shorts += arg[c]; // Not one of Lichii's.
                 continue;
             }
             if (it->value == Value::None) {
                 if (it->keep) {
-                    kept += arg[c];
+                    shorts += arg[c];
                 }
                 if (it->takes_next) {
                     next_too = true;
@@ -152,7 +182,7 @@ inline std::vector<std::string> RestartArguments(const std::vector<std::string>&
             }
             // The rest of the token is the value, else the next token is.
             if (it->keep) {
-                kept += arg.substr(c);
+                shorts += arg.substr(c);
             }
             value_next = c + 1 == arg.size();
             value_kept = it->keep;
@@ -162,8 +192,8 @@ inline std::vector<std::string> RestartArguments(const std::vector<std::string>&
             }
             break;
         }
-        if (kept.size() > 1) {
-            out.push_back(kept);
+        if (shorts.size() > 1) {
+            keep(shorts);
         }
         if (value_next) {
             take_next(value_kept);
@@ -171,6 +201,13 @@ inline std::vector<std::string> RestartArguments(const std::vector<std::string>&
         if (next_too) {
             take_next(next_kept);
         }
+    }
+    std::sort(kept.begin(), kept.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::string> out;
+    out.reserve(kept.size());
+    for (auto& [index, token] : kept) {
+        out.push_back(std::move(token));
     }
     return out;
 }
