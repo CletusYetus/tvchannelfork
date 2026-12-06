@@ -236,6 +236,10 @@ void PointerLayer::SendMenuKey(int index, int key) {
 }
 
 void PointerLayer::Act(int index, int key) {
+    if (index < 0) {
+        SendKeyToDialog(window(), static_cast<Qt::Key>(key));
+        return;
+    }
     // An earlier press opened a dialog: this one doesn't reach what is behind it.
     if (ModalOver(window()) != nullptr) {
         return;
@@ -245,10 +249,6 @@ void PointerLayer::Act(int index, int key) {
     } else {
         SendKey(index, key);
     }
-}
-
-void PointerLayer::ToDialog(int key) {
-    SendKeyToDialog(window(), static_cast<Qt::Key>(key));
 }
 
 namespace {
@@ -343,10 +343,8 @@ void PointerLayer::Poll() {
     // dialog's event loop polls again (moving directly read pads through it) only while this poll
     // isn't waiting on the stack: Qt doesn't run a timer inside its own timeout.
     const auto act = [this](int index, int key) {
-        QMetaObject::invokeMethod(this, &PointerLayer::Act, Qt::QueuedConnection, index, key);
-    };
-    const auto to_dialog = [this](int key) {
-        QMetaObject::invokeMethod(this, &PointerLayer::ToDialog, Qt::QueuedConnection, key);
+        QMetaObject::invokeMethod(this, [this, index, key] { Act(index, key); },
+                                  Qt::QueuedConnection);
     };
 
     // Players' emulated controllers first.
@@ -490,17 +488,17 @@ void PointerLayer::Poll() {
             player.visible = false;
             player.trail.clear();
             repaint = true;
-            QMetaObject::invokeMethod(this, &PointerLayer::SendMenuKey, Qt::QueuedConnection, i,
-                                      nav);
+            QMetaObject::invokeMethod(this, [this, i, nav] { SendMenuKey(i, nav); },
+                                      Qt::QueuedConnection);
         };
 
         if (in_dialog && in.direct) {
             navigate();
             if (pressed & ButtonA) {
-                to_dialog(Qt::Key_Return);
+                act(-1, Qt::Key_Return);
             }
             if (pressed & ButtonB) {
-                to_dialog(Qt::Key_Escape);
+                act(-1, Qt::Key_Escape);
             }
             continue;
         }

@@ -5778,8 +5778,10 @@ void MainWindow::OpenPauseOverlay() {
         pause_frame_buffer.bits(),
         [this, request](bool invert_y) {
             // Called on a thread of the renderer's; the overlay opens on this window's own.
-            QMetaObject::invokeMethod(this, &MainWindow::OnPauseFrame, Qt::QueuedConnection,
-                                      request, invert_y);
+            const quint64 flipped = invert_y ? 1 : 0;
+            QMetaObject::invokeMethod(
+                this, [this, request, flipped] { OnPauseFrame(request, flipped != 0); },
+                Qt::QueuedConnection);
         },
         layout);
     pause_frame_wait.start();

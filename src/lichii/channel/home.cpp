@@ -700,8 +700,9 @@ void Home::Rebuild() {
             break;
         }
     }
-    if (!kept) {
-        // The carried tile left the library: the tile focused instead isn't picked up.
+    if (!kept || selected < 1) {
+        // The carried tile left the library (the tile focused instead isn't picked up), or now
+        // takes the first place, which doesn't move.
         carrying = false;
         mouse_dragging = false;
     }
@@ -1381,7 +1382,7 @@ void Home::keyPressEvent(QKeyEvent* event) {
         }
         if (count > 0) {
             if (carrying) {
-                MoveCarried(std::clamp(to, 1, count - 1));
+                MoveCarried(to); // Kept off the first place there.
             } else {
                 Select(std::clamp(to, 0, count - 1));
                 NoteFocus();

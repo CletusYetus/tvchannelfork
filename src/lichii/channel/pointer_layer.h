@@ -105,9 +105,9 @@ private:
     void SendKey(int player, int key);
     void SendMenuKey(int player, int key);
     // A poll's presses run once it has returned (see Poll). Act clicks under the player's pointer
-    // (key 0) or sends the key, unless a dialog has opened over the window since.
+    // (key 0) or sends the key, unless a dialog has opened over the window since; with no player
+    // (-1), it sends the key to that dialog.
     void Act(int player, int key);
-    void ToDialog(int key);
     QWidget* TargetAt(QPointF position) const;
 
     Core::HID::HIDCore& hid_core;
