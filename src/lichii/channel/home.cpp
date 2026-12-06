@@ -1595,9 +1595,14 @@ void Home::leaveEvent(QEvent*) {
 
 void Home::mouseMoveEvent(QMouseEvent* event) {
     // The real mouse is player 1; the pointer layer marks its own events with the player.
-    focus_player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
+    const int player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
+    // A dragged tile follows only the pointer that picked it up.
+    if (editing && mouse_dragging && player != mouse_player) {
+        return;
+    }
+    focus_player = player;
     const QPoint pos = Canvas::Map(this, event->position());
-    if (hold_source == HoldSource::Mouse && focus_player == 0 &&
+    if (hold_source == HoldSource::Mouse && player == mouse_player &&
         QLineF(press_pos, QPointF(pos)).length() > 14) {
         // Moved away before it counted as a hold.
         CancelHold();
@@ -1669,6 +1674,11 @@ void Home::mousePressEvent(QMouseEvent* event) {
         return;
     }
     const QPoint pos = Canvas::Map(this, event->position());
+    const int player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
+    // While one pointer drags a tile, another's press neither takes it nor ends rearranging.
+    if (editing && mouse_dragging && player != mouse_player) {
+        return;
+    }
     const auto settle = qScopeGuard([this] { last_focus_key = FocusKey(); });
     if (editing) {
         // A tile is picked up and dragged; anywhere else finishes rearranging.
@@ -1677,6 +1687,7 @@ void Home::mousePressEvent(QMouseEvent* event) {
             Select(tile);
             carrying = true;
             mouse_dragging = true;
+            mouse_player = player;
             drag_pos = pos;
             Sounds::Click();
             update();
@@ -1696,6 +1707,7 @@ void Home::mousePressEvent(QMouseEvent* event) {
         // Opened when let go; held, it starts rearranging.
         Select(tile);
         press_pos = pos;
+        mouse_player = player;
         StartHold(tile, HoldSource::Mouse);
     } else if (const int button = BarButtonAt(pos); button >= 0) {
         Sounds::Click();
@@ -1721,6 +1733,11 @@ void Home::mousePressEvent(QMouseEvent* event) {
 
 void Home::mouseReleaseEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) {
+        return;
+    }
+    // Only the release of the press that made the hold or drag ends it.
+    const int player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
+    if (player != mouse_player) {
         return;
     }
     if (hold_source == HoldSource::Mouse) {

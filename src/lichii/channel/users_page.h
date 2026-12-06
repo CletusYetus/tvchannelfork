@@ -80,6 +80,10 @@ private:
     int ActionAt(QPoint position) const;
     void PressCard(int card);
     void RunAction(int action);
+    QString ActionLabel(int action) const;
+    bool ActionEnabled(int action) const;
+    // The card or button with the focus, as the page's accessible name and description.
+    void Announce();
     void ChangePicture();
     // Back to the grey default picture.
     void RemovePicture();

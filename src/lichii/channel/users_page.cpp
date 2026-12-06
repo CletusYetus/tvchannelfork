@@ -188,6 +188,7 @@ UsersPage::UsersPage(Service::Account::ProfileManager& manager_, QWidget* parent
     selected = std::clamp(static_cast<int>(Settings::values.current_user.GetValue()), 0,
                           std::max(0, UserCount() - 1));
     age.start();
+    Announce();
 }
 
 void UsersPage::SetEditable(bool editable_) {
@@ -200,6 +201,7 @@ void UsersPage::SetEditable(bool editable_) {
         Motion::FadeOutAndDelete(child);
         child = nullptr;
     }
+    Announce();
     update();
 }
 
@@ -260,6 +262,7 @@ void UsersPage::PressCard(int card) {
     }
     selected = card;
     if (!editable) {
+        Announce();
         update();
         return;
     }
@@ -268,6 +271,7 @@ void UsersPage::PressCard(int card) {
         const auto uuid = Common::UUID::MakeRandom();
         // Only a user that is saved is added: one that would be gone after a restart isn't.
         if (!manager.CreateNewUserAndSave(uuid, Users::NextDefaultName(manager).toStdString())) {
+            Announce();
             update();
             return;
         }
@@ -286,6 +290,7 @@ void UsersPage::PressCard(int card) {
         manager.OpenUser(*chosen);
     }
     emit Changed();
+    Announce();
     update();
 }
 
@@ -366,6 +371,7 @@ void UsersPage::CloseChild() {
         child = nullptr;
     }
     setFocus();
+    Announce();
     update();
 }
 
@@ -489,6 +495,7 @@ void UsersPage::DeleteUser() {
     selected = std::clamp(selected, 0, std::max(0, UserCount() - 1));
     action = -1;
     emit Changed();
+    Announce();
     update();
 }
 
@@ -568,6 +575,7 @@ void UsersPage::keyPressEvent(QKeyEvent* event) {
     }
     if (selected * 8 + action != before) {
         Sounds::Hover();
+        Announce();
     }
     event->accept();
     update();
@@ -594,6 +602,7 @@ void UsersPage::mouseMoveEvent(QMouseEvent* event) {
         }
         if (selected * 8 + action != before) {
             Sounds::Hover();
+            Announce();
         }
     }
     setCursor(hover_card >= 0 || hover_action >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
@@ -688,14 +697,11 @@ void UsersPage::paintEvent(QPaintEvent*) {
     }
 
     // The options below act on the user with the focus.
-    const bool on_user = !IsAddCard(selected);
     for (int i = 0; i < static_cast<int>(Action::Count); ++i) {
         const QRectF r = ActionRect(i);
         const bool focus = i == action;
         const bool hovered = !focus && i == hover_action;
-        const bool enabled =
-            static_cast<Action>(i) == Action::Done || static_cast<Action>(i) == Action::Birthday ||
-            (editable && on_user && (static_cast<Action>(i) != Action::Delete || UserCount() > 1));
+        const bool enabled = ActionEnabled(i);
         QColor edge = focus ? focus_color : Theme::GlassEdge();
         if (hovered) {
             edge = focus_color;
@@ -703,41 +709,73 @@ void UsersPage::paintEvent(QPaintEvent*) {
         }
         Theme::PaintGlass(p, r, r.height() / 2, Theme::Glass(), edge,
                           focus ? 4.0 : hovered ? 2.5 : 1.5);
-        QString label;
-        switch (static_cast<Action>(i)) {
-        case Action::Picture:
-            label = tr("Change picture");
-            break;
-        case Action::RemovePicture:
-            label = tr("Remove picture");
-            break;
-        case Action::Name:
-            label = tr("Change name");
-            break;
-        case Action::Delete:
-            label = tr("Delete user");
-            break;
-        case Action::Birthday: {
-            const QDate day = QDate::fromString(
-                QStringLiteral("2000-") +
-                    QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
-                QStringLiteral("yyyy-MM-dd"));
-            label = day.isValid() ? tr("Birthday: %1").arg(QLocale().toString(day, QStringLiteral("d MMM")))
-                                  : tr("Birthday");
-            break;
-        }
-        case Action::Done:
-            label = tr("Done");
-            break;
-        case Action::Count:
-            break;
-        }
+        const QString label = ActionLabel(i);
         p.setPen(enabled ? Theme::Ink() : Theme::InkSoft());
         p.setFont(Theme::Font(16, 700));
         p.drawText(r, Qt::AlignCenter,
                    p.fontMetrics().elidedText(label, Qt::ElideRight,
                                               static_cast<int>(r.width() - 20)));
     }
+}
+
+QString UsersPage::ActionLabel(int index) const {
+    const auto kind = static_cast<Action>(index);
+    if (kind == Action::Picture) {
+        return tr("Change picture");
+    }
+    if (kind == Action::RemovePicture) {
+        return tr("Remove picture");
+    }
+    if (kind == Action::Name) {
+        return tr("Change name");
+    }
+    if (kind == Action::Delete) {
+        return tr("Delete user");
+    }
+    if (kind == Action::Birthday) {
+        const QDate day = QDate::fromString(
+            QStringLiteral("2000-") +
+                QString::fromStdString(UISettings::values.channel_birthday.GetValue()),
+            QStringLiteral("yyyy-MM-dd"));
+        return day.isValid() ? tr("Birthday: %1").arg(QLocale().toString(day, QStringLiteral("d MMM")))
+                             : tr("Birthday");
+    }
+    return kind == Action::Done ? tr("Done") : QString{};
+}
+
+bool UsersPage::ActionEnabled(int index) const {
+    const auto kind = static_cast<Action>(index);
+    // The buttons act on the user with the focus; Birthday and Done always work.
+    return kind == Action::Done || kind == Action::Birthday ||
+           (editable && !IsAddCard(selected) && (kind != Action::Delete || UserCount() > 1));
+}
+
+void UsersPage::Announce() {
+    QString focus;
+    if (action >= 0) {
+        focus = tr("%1, button %2 of %3")
+                    .arg(ActionLabel(action))
+                    .arg(action + 1)
+                    .arg(static_cast<int>(Action::Count));
+        if (!ActionEnabled(action)) {
+            focus = tr("%1, unavailable").arg(focus);
+        }
+    } else if (IsAddCard(selected)) {
+        focus = tr("Add user");
+    } else if (const auto uuid = manager.GetUser(static_cast<std::size_t>(selected))) {
+        focus = tr("%1, user %2 of %3")
+                    .arg(Users::Name(manager, *uuid))
+                    .arg(selected + 1)
+                    .arg(UserCount());
+        if (selected == static_cast<int>(Settings::values.current_user.GetValue())) {
+            focus = tr("%1, playing now").arg(focus);
+        }
+    }
+    setAccessibleName(tr("Users: %1").arg(focus));
+    setAccessibleDescription(
+        editable ? tr("Left and right move between users or buttons, down goes to the buttons and "
+                      "up back to the users, Enter presses.")
+                 : tr("Close the game to switch or change users."));
 }
 
 } // namespace Channel

@@ -253,6 +253,7 @@ private:
     int page = 0;
     int bar_selected = 0;
     int focus_player = -1;   // Pointer that moved the focus last; -1 for keys and controller.
+    int mouse_player = 0;    // Whose press made the mouse hold or drag (0: the real mouse).
     QVariantAnimation grow;  // Scale of the focused tile.
     QVariantAnimation slide; // Page change offset.
     int slide_from = 0;
