@@ -2004,7 +2004,8 @@ void MainWindow::InitializeHotkeys() {
     connect_shortcut(QStringLiteral("Change Adapting Filter"), &MainWindow::OnToggleAdaptingFilter);
     connect_shortcut(QStringLiteral("Change Docked Mode"), &MainWindow::OnToggleDockedMode);
     connect_shortcut(QStringLiteral("HOME Button"), [this] {
-        if (emulation_running) {
+        // A game suspended on the Channel home would get the press when it resumes.
+        if (emulation_running && !game_suspended) {
             QtCommon::system->GetAppletManager().PressHomeButton();
         }
     });
