@@ -27,6 +27,19 @@ inline QWidget* ModalOver(const QWidget* window) {
     return nullptr;
 }
 
+// Sends a key press and, if the receiver is still there, its release.
+inline void SendKeyPress(QWidget* target, Qt::Key key, Qt::KeyboardModifiers modifiers,
+                         const QString& text) {
+    // The press may close the receiver (Escape, or a button that closes the dialog).
+    const QPointer<QWidget> receiver = target;
+    QKeyEvent press(QEvent::KeyPress, key, modifiers, text);
+    QCoreApplication::sendEvent(receiver, &press);
+    if (receiver) {
+        QKeyEvent release(QEvent::KeyRelease, key, modifiers, text);
+        QCoreApplication::sendEvent(receiver, &release);
+    }
+}
+
 // Moves through a dialog opened from the Channel home with controller keys: up and down step
 // between options (and scroll the page with them), A presses the option, B closes the dialog.
 // Returns false when there is no such dialog, or a button is being mapped and listens itself.
@@ -34,6 +47,13 @@ inline bool SendKeyToDialog(const QWidget* window, Qt::Key key) {
     QWidget* modal = ModalOver(window);
     if (modal == nullptr || QWidget::keyboardGrabber() != nullptr) {
         return false;
+    }
+    // A popup open in the dialog (a combo box's list, a menu) takes the keys as they are: up and
+    // down move its highlight, A picks the item and B closes it.
+    if (QWidget* popup = QApplication::activePopupWidget()) {
+        QWidget* target = popup->focusWidget() != nullptr ? popup->focusWidget() : popup;
+        SendKeyPress(target, key, Qt::NoModifier, {});
+        return true;
     }
     QWidget* focus = QApplication::focusWidget();
     if (focus == nullptr || focus->window() != modal) {
@@ -57,14 +77,7 @@ inline bool SendKeyToDialog(const QWidget* window, Qt::Key key) {
     const Qt::KeyboardModifiers modifiers =
         sent == Qt::Key_Backtab ? Qt::ShiftModifier : Qt::NoModifier;
     const QString text = sent == Qt::Key_Space ? QStringLiteral(" ") : QString{};
-    // The press may close what had the focus (Escape, or a button that closes the dialog).
-    const QPointer<QWidget> receiver = focus;
-    QKeyEvent press(QEvent::KeyPress, sent, modifiers, text);
-    QCoreApplication::sendEvent(receiver, &press);
-    if (receiver) {
-        QKeyEvent release(QEvent::KeyRelease, sent, modifiers, text);
-        QCoreApplication::sendEvent(receiver, &release);
-    }
+    SendKeyPress(focus, sent, modifiers, text);
     return true;
 }
 
