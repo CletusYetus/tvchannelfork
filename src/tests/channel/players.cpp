@@ -216,6 +216,29 @@ TEST_CASE("Records that read the same controller through any binding share it",
     REQUIRE_FALSE(Channel::Players::SharesController(sticks, pad_x));
     REQUIRE(Channel::Players::Unescape("a$0b$1c$2d$3") == "a:b,c$d$3");
 
+    // Up on the held pad, down and the modifier on custom keys: only up takes the default key,
+    // and the stick's own settings stay.
+    const auto key_sticks = [](BindingKind kind, std::size_t index) -> std::string {
+        if (kind != BindingKind::Analog) {
+            return "engine:keyboard,code:" + std::to_string(100 + index);
+        }
+        return "engine:analog_from_button,up:engine$0keyboard$1code$0300,"
+               "down:engine$0keyboard$1code$0301,left:engine$0keyboard$1code$0302,"
+               "right:engine$0keyboard$1code$0303,modifier:engine$0keyboard$1code$0304,"
+               "modifier_scale:0.5";
+    };
+    Record mixed_stick{{"", "", ""}, {pad_stick, ""}, {""}};
+    Channel::Players::ReplaceShared(mixed_stick, pad_x, key_sticks);
+    REQUIRE(mixed_stick.analogs[0] ==
+            "engine:analog_from_button,up:engine$0keyboard$1code$0300,"
+            "down:engine$0keyboard$1code$083,modifier:engine$0keyboard$1code$016,"
+            "modifier_scale:0.5");
+    REQUIRE_FALSE(Channel::Players::SharesController(mixed_stick, pad_x));
+    REQUIRE(Channel::Players::WithParam("engine:x,a:1", "b", "2") == "engine:x,a:1,b:2");
+    REQUIRE(Channel::Players::WithParam("engine:x,a:1,b:3", "a", "2") == "engine:x,a:2,b:3");
+    REQUIRE(Channel::Players::WithParam("engine:x,a:1,b:3", "a", "") == "engine:x,b:3");
+    REQUIRE(Channel::Players::WithParam("engine:x,ab:1", "a", "2") == "engine:x,ab:1,a:2");
+
     // Cleared instead, nothing reads the pad any more.
     Record cleared{{"engine:sdl,port:0,guid:x,button:0", "", ""}, {"", ""}, {""}};
     Channel::Players::ReplaceShared(cleared, pad_x,

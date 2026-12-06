@@ -230,16 +230,66 @@ bool SharesController(const Player& player, const Player& other) {
 // Which list of a player record a binding is in.
 enum class BindingKind { Button, Analog, Motion };
 
+// A serialized binding with `key` set to `value` (an escaped nested binding, say): replaced in
+// place, or added at the end. An empty `value` takes the key out.
+inline std::string WithParam(std::string_view binding, std::string_view key,
+                             std::string_view value) {
+    std::string out;
+    bool found = false;
+    const auto add = [&out](std::string_view text) {
+        out.append(out.empty() ? "" : ",").append(text);
+    };
+    std::size_t start = 0;
+    while (start <= binding.size()) {
+        const std::size_t end = std::min(binding.find(',', start), binding.size());
+        const std::string_view part = binding.substr(start, end - start);
+        start = end + 1;
+        if (part.size() <= key.size() || part.substr(0, key.size()) != key ||
+            part[key.size()] != ':') {
+            add(part);
+        } else if (!found && !value.empty()) {
+            add(std::string(key) + ':' + std::string(value));
+            found = true;
+        }
+    }
+    if (!found && !value.empty()) {
+        add(std::string(key) + ':' + std::string(value));
+    }
+    return out;
+}
+
+// A stick made from buttons with each direction and modifier that reads a controller `other`
+// reads taken from `keys` (a stick made from keys); its other parts and settings stay.
+template <typename Player>
+std::string WithoutSharedParts(std::string_view stick, std::string_view keys,
+                               const Player& other) {
+    std::string out(stick);
+    for (const std::string_view part : {"up", "down", "left", "right", "modifier"}) {
+        if (ReadsSharedPad(Unescape(ParamValue(out, part)), other)) {
+            out = WithParam(out, part, ParamValue(keys, part));
+        }
+    }
+    return out;
+}
+
 // Replaces every binding of `player` that reads a game controller a binding of `other` reads too
-// with `make(kind, index)`. The player's other bindings (keys, or a controller `other` doesn't
-// read) stay as they are.
+// with `make(kind, index)`; of a stick made from buttons, only the shared directions and modifier.
+// The player's other bindings (keys, or a controller `other` doesn't read) stay as they are.
 template <typename Player, typename Make>
 void ReplaceShared(Player& player, const Player& other, const Make& make) {
     const auto replace = [&](auto& bindings, BindingKind kind) {
         for (std::size_t i = 0; i < bindings.size(); ++i) {
             auto& binding = bindings[i];
-            if (ReadsSharedPad(binding, other)) {
-                binding = make(kind, i);
+            if (!ReadsSharedPad(binding, other)) {
+                continue;
+            }
+            auto keys = make(kind, i);
+            // A stick made from buttons keeps the parts no one else reads.
+            if (HasParam(binding, "engine", "analog_from_button") &&
+                HasParam(keys, "engine", "analog_from_button")) {
+                binding = WithoutSharedParts(binding, keys, other);
+            } else {
+                binding = std::move(keys);
             }
         }
     };

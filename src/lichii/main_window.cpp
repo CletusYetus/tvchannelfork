@@ -3605,6 +3605,7 @@ void MainWindow::OnEmulationStopped() {
         // Settings may be open over the game, showing the player's Mute in the setting already.
         Settings::values.audio_muted = PlayerMuted();
     }
+    mute_exposed = false;
     game_suspended = false;
     SetChannelGameState(static_cast<int>(Channel::GameState::State::Stopped));
     UpdatePointerState();
@@ -5960,8 +5961,10 @@ void MainWindow::ResumeSuspended() {
     if (!emulation_running || !game_suspended || GameExiting()) {
         return;
     }
+    // The player's Mute, which Settings may be showing and have changed.
+    Settings::values.audio_muted = PlayerMuted();
+    mute_exposed = false;
     game_suspended = false;
-    Settings::values.audio_muted = audio_muted_before_suspend;
     channel_home->SetSuspended({}, {});
     render_window->show();
     if (ui->action_Single_Window_Mode->isChecked()) {
@@ -6597,13 +6600,20 @@ void MainWindow::SetPlayerMuted(bool muted) {
 }
 
 void MainWindow::OnMute() {
+    // Settings open over a suspended game shows the Mute and applies its own on OK: a key here
+    // would be undone by it.
+    if (mute_exposed) {
+        return;
+    }
     // A suspended game stays muted by Lichii: the key changes the player's own Mute.
     SetPlayerMuted(!PlayerMuted());
     UpdateVolumeUI();
 }
 
 void MainWindow::Unmute() {
-    SetPlayerMuted(false);
+    if (!mute_exposed) {
+        SetPlayerMuted(false);
+    }
 }
 
 void MainWindow::OnDecreaseVolume() {

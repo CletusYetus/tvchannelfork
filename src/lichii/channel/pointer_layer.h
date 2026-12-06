@@ -114,6 +114,8 @@ private:
     // Runs a press once the poll has returned (see Poll), only where it was aimed: not on a page
     // or dialog opened since, nor behind one.
     void Act(const Press& press);
+    // Sends a pointer's hover (kind 0, a move at `position`) or its leaving (kind 1) to `target`.
+    void SendHover(const QPointer<QWidget>& target, QPointF position, int player, int kind);
     QWidget* KeyTarget(int player) const;
     void ClickAt(int player, QWidget* target, QPointF position);
     void SendKeyTo(int player, QWidget* target, int key);
@@ -136,6 +138,7 @@ private:
     int key_player = -1;
     bool prime = false;    // First poll after activation only records held buttons.
     bool sending = false;  // Our own synthetic mouse events, which must not move player 1.
+    bool polling = false;  // In Poll(): hover events are queued behind its presses (see Poll).
     Pointer::EmulationState state = Pointer::EmulationState::Stopped;
 };
 

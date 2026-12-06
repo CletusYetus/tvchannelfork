@@ -3,12 +3,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <QApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QScopeGuard>
 
 #include "common/param_package.h"
 #include "common/settings.h"
@@ -151,11 +153,44 @@ void PointerLayer::LeaveHover(int index) {
     auto& player = players[static_cast<std::size_t>(index)];
     if (QWidget* last = player.hover_target) {
         player.hover_target = nullptr;
-        QEvent leave(QEvent::Leave);
-        sending = true;
-        QCoreApplication::sendEvent(last, &leave);
-        sending = false;
+        SendHover(last, {}, index, 1);
     }
+}
+
+void PointerLayer::SendHover(const QPointer<QWidget>& target, QPointF position, int index,
+                             int kind) {
+    if (polling) {
+        // After the presses this poll queued before it (see Poll).
+        QMetaObject::invokeMethod(
+            this,
+            [this, target, position, index, kind] {
+                // A move the pointer has since left (or the layer stopped) isn't sent.
+                const auto& player = players[static_cast<std::size_t>(index)];
+                if (kind == 0 && player.hover_target.data() != target.data()) {
+                    return;
+                }
+                const bool was_polling = std::exchange(polling, false);
+                SendHover(target, position, index, kind);
+                polling = was_polling;
+            },
+            Qt::QueuedConnection);
+        return;
+    }
+    if (target.isNull()) {
+        return;
+    }
+    sending = true;
+    if (kind == 1) {
+        QEvent leave(QEvent::Leave);
+        QCoreApplication::sendEvent(target, &leave);
+    } else {
+        target->setProperty("channelPointerPlayer", index);
+        const QPointF local = target->mapFrom(parentWidget(), position);
+        QMouseEvent move(QEvent::MouseMove, local, mapToGlobal(position), Qt::NoButton,
+                         Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(target, &move);
+    }
+    sending = false;
 }
 
 void PointerLayer::Hover(int index) {
@@ -169,13 +204,7 @@ void PointerLayer::Hover(int index) {
         return;
     }
     player.hover_target = target;
-    target->setProperty("channelPointerPlayer", index);
-    const QPointF local = target->mapFrom(parentWidget(), pos);
-    QMouseEvent move(QEvent::MouseMove, local, mapToGlobal(pos), Qt::NoButton, Qt::NoButton,
-                     Qt::NoModifier);
-    sending = true;
-    QCoreApplication::sendEvent(target, &move);
-    sending = false;
+    SendHover(target, pos, index, 0);
 }
 
 bool PointerLayer::IsShown(int index) const {
@@ -263,8 +292,9 @@ void PointerLayer::Act(const Press& press) {
         }
         return;
     }
-    // An earlier press opened a dialog: this one doesn't reach what is behind it.
-    if (ModalOver(window()) != nullptr) {
+    // An earlier press opened a dialog, or another program came to the front: this one doesn't
+    // reach the page.
+    if (ModalOver(window()) != nullptr || !window()->isActiveWindow()) {
         return;
     }
     if (press.key == 0) {
@@ -348,6 +378,10 @@ void PointerLayer::Poll() {
     if (!running) {
         return;
     }
+    // A press of this poll runs after it returns (see act below), and a hover of a later player
+    // in it waits behind that press, so the press acts on what was selected when it was made.
+    polling = true;
+    const auto done = qScopeGuard([this] { polling = false; });
     const qint64 now = clock.elapsed();
     const float dt = std::clamp(static_cast<float>(now - last_poll) / 1000.0f, 0.001f, 0.05f);
     last_poll = now;
@@ -423,12 +457,18 @@ void PointerLayer::Poll() {
     const auto snapshot = pads->Snapshot();
     for (const auto& pad : snapshot) {
         int slot = OwnerOf(settings_players, pad);
-        // A free Joy-Con pair is read once, as the pair: not again Joy-Con by Joy-Con.
+        const bool owner_reads = slot >= 0 && inputs[static_cast<std::size_t>(slot)].connected;
+        // A Joy-Con pair read directly (free, or its owner's record gave no input) is read once,
+        // as the pair: not again Joy-Con by Joy-Con.
         if (const auto* pair = PadReader::PairOf(pad, snapshot);
-            slot < 0 && pair != nullptr && OwnerOf(settings_players, *pair) < 0) {
+            !owner_reads && pair != nullptr && OwnerOf(settings_players, *pair) == slot) {
             continue;
         }
-        if (slot >= 0) {
+        // An owner reads one controller directly at most.
+        if (slot >= 0 && !owner_reads && taken[static_cast<std::size_t>(slot)]) {
+            continue;
+        }
+        if (owner_reads) {
             Input& in = inputs[static_cast<std::size_t>(slot)];
             if (!in.gyro_seen && pad.has_gyro) {
                 in.gyro_seen = true;
@@ -437,11 +477,12 @@ void PointerLayer::Poll() {
             }
             continue;
         }
-        for (int i = 0; i < MaxPlayers; ++i) {
+        // An owner whose record gave no input (it acts through a controller an earlier player
+        // owns) reads this pad of its own directly.
+        for (int i = 0; slot < 0 && i < MaxPlayers; ++i) {
             const auto s = static_cast<std::size_t>(i);
             if (!taken[s] && (!inputs[s].connected || keyboard_only[s])) {
                 slot = i;
-                break;
             }
         }
         if (slot < 0) {
