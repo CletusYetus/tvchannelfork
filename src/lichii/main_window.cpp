@@ -793,6 +793,9 @@ MainWindow::MainWindow(bool has_broken_vulkan)
         }
         launch =
             Core::ParseLaunchParams(*QtCommon::system, args_cstr.size(), args_cstr.data(), nullptr);
+        if (launch->override_gdb_port) {
+            Settings::SetGdbStubLaunchPort(*launch->override_gdb_port);
+        }
     }
     const bool launch_home = launch && launch->filepath.empty() && !launch->launch_setup &&
                              launch->launch_qlaunch;
@@ -2886,6 +2889,7 @@ bool MainWindow::ConfirmLowRamBoot(const QString& filename,
     if (!UISettings::values.show_low_ram_warning.GetValue() ||
         !Common::IsBelowSwitch2RamMinimum(ram) ||
         !Core::FindSwitch2Program(
+            *QtCommon::system,
             Core::GetGameFileFromPath(QtCommon::vfs, filename.toUtf8().constData()),
             params.program_id, params.program_index)) {
         return true;
@@ -3001,6 +3005,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         StoreRecentFile(filename); // Put the filename on top of the list
     }
 
+    // The low-RAM check reads the platform from the updates this container brings.
+    QtCommon::Content::configureFilesystemProvider(filename.toStdString());
     if (params.launch_type == Service::AM::LaunchType::FrontendInitiated &&
         !ConfirmLowRamBoot(filename, params)) {
         return;
@@ -3015,7 +3021,6 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     last_filename_booted = filename;
 
-    QtCommon::Content::configureFilesystemProvider(filename.toStdString());
     const auto v_file = Core::GetGameFileFromPath(QtCommon::vfs, filename.toUtf8().constData());
     const auto loader =
         Loader::GetLoader(*QtCommon::system, v_file, params.program_id, params.program_index);
@@ -7005,7 +7010,7 @@ void MainWindow::LoadAmiibo(const QString& filename) {
         QMessageBox::warning(this, title, tr("The selected file is not a valid amiibo"));
         break;
     case InputCommon::VirtualAmiibo::Info::UnableToLoad:
-        QMessageBox::warning(this, title, tr("The selected file is already on use"));
+        QMessageBox::warning(this, title, tr("The selected file could not be opened"));
         break;
     case InputCommon::VirtualAmiibo::Info::WrongDeviceState:
         QMessageBox::warning(this, title, tr("The current game is not looking for amiibos"));
@@ -8908,8 +8913,8 @@ void MainWindow::SetFirmwareVersion() {
     ui->menu_Applets->setEnabled(true);
     ui->menu_Create_Shortcuts->setEnabled(true);
 
-    const std::string display_version(firmware_data.display_version.data());
-    const std::string display_title(firmware_data.display_title.data());
+    const std::string display_version = firmware_data.DisplayVersion();
+    const std::string display_title = firmware_data.DisplayTitle();
 
     LOG_INFO(Frontend, "Installed firmware: {}", display_version);
 

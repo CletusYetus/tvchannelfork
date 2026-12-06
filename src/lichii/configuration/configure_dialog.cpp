@@ -9,6 +9,7 @@
 #include <functional>
 #include <initializer_list>
 #include <memory>
+#include <span>
 #include <tuple>
 #include <utility>
 #include <QAbstractSlider>
@@ -78,6 +79,7 @@
 #include "lichii/configuration/configure_ui.h"
 #include "lichii/configuration/configure_web.h"
 #include "lichii/configuration/shared_widget.h"
+#include "lichii/configuration/vibration_strengths.h"
 #include "lichii/channel/channel_art.h"
 #include "lichii/channel/music.h"
 #include "lichii/channel/channel_theme.h"
@@ -1690,13 +1692,11 @@ void ConfigureDialog::ApplyConfiguration() {
     }
     if (input_initialized) {
         input_tab->ApplyConfiguration();
-        auto& players = Settings::values.players.GetValue();
-        for (int i = 0; i < vibration_strength.size(); ++i) {
-            players[i].vibration_enabled = vibration_strength[i] > 0;
-            if (vibration_strength[i] > 0) {
-                players[i].vibration_strength = vibration_strength[i];
-            }
-        }
+        ConfigurationShared::ApplyVibrationSliders(
+            Settings::values.players,
+            std::span<const int>(vibration_strength.constData(),
+                                 static_cast<size_t>(vibration_strength.size())),
+            std::span<bool>(vibration_touched.data(), static_cast<size_t>(vibration_touched.size())));
     }
     if (auto* tab = hotkeys_tab.Built()) {
         tab->ApplyConfiguration(registry);
@@ -2030,12 +2030,14 @@ void ConfigureDialog::BuildSettings() {
                  QStringLiteral("enable_graphics_debugging|%1|%2")
                      .arg(tr("Vulkan validation"), tr("For driver bug reports")),
                  QStringLiteral("enable_renderdoc_hotkey|%1").arg(tr("RenderDoc hotkey")),
+                 QStringLiteral("toggle_gdbstub|%1|%2")
+                     .arg(tr("GDB stub"), tr("Lets a debugger attach to the game")),
+                 QStringLiteral(">gdbport_spinbox|%1|%2")
+                     .arg(tr("GDB stub port"), tr("Where the debugger connects")),
                  QStringLiteral("perform_vulkan_check|%1").arg(tr("Check Vulkan at startup"))}},
         },
         {QStringLiteral("select_user_on_boot"),
          QStringLiteral("system_title_bar"),
-         QStringLiteral("toggle_gdbstub"),
-         QStringLiteral("gdbport_spinbox"),
          QStringLiteral("gpu_log_level"),
          QStringLiteral("homebrew_args_edit"),
          QStringLiteral("enable_shader_feedback"),
@@ -3253,8 +3255,9 @@ void ConfigureDialog::BuildControls(int category, int shortcuts) {
     QList<QCheckBox*> connected;
     const auto& players = Settings::values.players.GetValue();
     vibration_strength.clear();
+    vibration_touched.clear();
     const auto player_vibration = [](const Settings::PlayerInput& player) {
-        return player.vibration_enabled ? player.vibration_strength : 0;
+        return ConfigurationShared::VibrationSliderValue(player);
     };
     const auto vibration_text = [](int value) {
         return value == 0 ? tr("Off") : tr("%1%").arg(value);
@@ -3281,6 +3284,7 @@ void ConfigureDialog::BuildControls(int category, int shortcuts) {
         auto* state = input_tab->PlayerConnected(i);
         connected.append(state);
         vibration_strength.append(player_vibration(players[i]));
+        vibration_touched.append(false);
         auto* type = pages[i]->findChild<QComboBox*>(QStringLiteral("comboControllerType"));
         auto* profile = pages[i]->findChild<QComboBox*>(QStringLiteral("comboProfiles"));
         auto* device = pages[i]->findChild<QComboBox*>(QStringLiteral("comboDevices"));
@@ -3387,6 +3391,7 @@ void ConfigureDialog::BuildControls(int category, int shortcuts) {
         connect(slider, &QSlider::valueChanged, strength,
                 [this, i, strength, vibration_text](int value) {
                     vibration_strength[i] = value;
+                    vibration_touched[i] = true;
                     strength->setText(vibration_text(value));
                 });
         vibration_layout->addWidget(SettingsPage::BindSlider(slider));
