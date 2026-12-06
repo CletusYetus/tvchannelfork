@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QGraphicsOpacityEffect>
+#include <QPointer>
 #include <QPropertyAnimation>
 #include <QWidget>
 
@@ -31,16 +32,23 @@ inline void Fade(QWidget* widget, qreal from, qreal to, int ms, bool delete_afte
     animation->setStartValue(from);
     animation->setEndValue(to);
     animation->setEasingCurve(to > from ? QEasingCurve::OutCubic : QEasingCurve::InCubic);
-    QObject::connect(
-        animation, &QAbstractAnimation::finished, widget,
-        [widget, effect, delete_after] {
-            if (delete_after) {
-                widget->deleteLater();
-            } else if (widget->graphicsEffect() == effect) {
-                widget->setGraphicsEffect(nullptr);
-            }
-        },
-        Qt::QueuedConnection);
+    if (delete_after) {
+        QObject::connect(
+            animation, &QAbstractAnimation::finished, widget, [widget] { widget->deleteLater(); },
+            Qt::QueuedConnection);
+    } else {
+        // Removes only this effect. A fade-out may have replaced it before this runs, with a new
+        // effect at the same address; that one stays, or the fade-out would stop short and leave
+        // its page on screen.
+        QObject::connect(
+            animation, &QAbstractAnimation::finished, widget,
+            [widget, guard = QPointer<QGraphicsOpacityEffect>(effect)] {
+                if (guard && widget->graphicsEffect() == guard.data()) {
+                    widget->setGraphicsEffect(nullptr);
+                }
+            },
+            Qt::QueuedConnection);
+    }
     animation->start(QAbstractAnimation::DeleteWhenStopped);
 }
 } // namespace Detail
