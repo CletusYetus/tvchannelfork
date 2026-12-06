@@ -1687,7 +1687,7 @@ void MainWindow::InitializeWidgets() {
     slider_action->setDefaultWidget(volume_block);
     audio->addAction(slider_action);
     const auto set_volume = [this](int percentage) {
-        Settings::values.audio_muted = false;
+        Unmute();
         Settings::values.volume.SetValue(static_cast<u8>(percentage));
         UpdateVolumeUI();
     };
@@ -6488,12 +6488,27 @@ void MainWindow::OnToggleGpuAccuracy() {
 }
 
 void MainWindow::OnMute() {
-    Settings::values.audio_muted = !Settings::values.audio_muted;
+    // A suspended game stays muted by Lichii: the key changes the player's own Mute, which the
+    // game gets back when it resumes (as Settings does, see OnConfigure()).
+    if (game_suspended) {
+        audio_muted_before_suspend = !audio_muted_before_suspend;
+    } else {
+        Settings::values.audio_muted = !Settings::values.audio_muted;
+    }
     UpdateVolumeUI();
 }
 
+void MainWindow::Unmute() {
+    // As OnMute(): a suspended game is unmuted when it resumes.
+    if (game_suspended) {
+        audio_muted_before_suspend = false;
+    } else {
+        Settings::values.audio_muted = false;
+    }
+}
+
 void MainWindow::OnDecreaseVolume() {
-    Settings::values.audio_muted = false;
+    Unmute();
     const auto current_volume = static_cast<s32>(Settings::values.volume.GetValue());
     int step = 5;
     if (current_volume <= 30) {
@@ -6507,7 +6522,7 @@ void MainWindow::OnDecreaseVolume() {
 }
 
 void MainWindow::OnIncreaseVolume() {
-    Settings::values.audio_muted = false;
+    Unmute();
     const auto current_volume = static_cast<s32>(Settings::values.volume.GetValue());
     int step = 5;
     if (current_volume < 30) {

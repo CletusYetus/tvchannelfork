@@ -490,6 +490,8 @@ private:
     void CloseChannelGame();
     // Saves the config with the player's own Mute while a suspended game is muted by Lichii.
     void SaveConfigKeepingMute();
+    // Turns Mute off: the player's own, while a suspended game is muted by Lichii.
+    void Unmute();
     // The open game is on its way out (Stop, Close game, closing Lichii): it can't be resumed,
     // suspended or switched from any more.
     bool GameExiting() const;
