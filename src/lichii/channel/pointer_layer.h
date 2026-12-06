@@ -102,12 +102,21 @@ private:
     void Hover(int player);
     // The pointer hides or moves off: the widget it hovered gets a Leave event.
     void LeaveHover(int player);
-    void SendKey(int player, int key);
-    void SendMenuKey(int player, int key);
-    // A poll's presses run once it has returned (see Poll). Act clicks under the player's pointer
-    // (key 0) or sends the key, unless a dialog has opened over the window since; with no player
-    // (-1), it sends the key to that dialog.
-    void Act(int player, int key);
+    // A press a poll saw and where it was aimed: the widget a click (key 0) lands on and where,
+    // the widget a key goes to, or with no player (-1) the dialog over the window.
+    struct Press {
+        QPointer<QWidget> target;
+        QPointF position;
+        int player = -1;
+        int key = 0;
+    };
+    Press Aim(int player, int key) const;
+    // Runs a press once the poll has returned (see Poll), only where it was aimed: not on a page
+    // or dialog opened since, nor behind one.
+    void Act(const Press& press);
+    QWidget* KeyTarget(int player) const;
+    void ClickAt(int player, QWidget* target, QPointF position);
+    void SendKeyTo(int player, QWidget* target, int key);
     // Whether presses are taken now, as Poll() checks: an earlier press of the same poll may have
     // started a game or left the page since.
     bool TakesPresses() const;

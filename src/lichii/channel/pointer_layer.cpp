@@ -194,10 +194,12 @@ std::optional<QPoint> PointerLayer::ShownAt(int index) const {
 void PointerLayer::Click(int index) {
     const auto& player = players[static_cast<std::size_t>(index)];
     const QPointF pos(player.position.x, player.position.y);
-    QWidget* target = TargetAt(pos);
-    if (!target) {
-        return;
+    if (QWidget* target = TargetAt(pos)) {
+        ClickAt(index, target, pos);
     }
+}
+
+void PointerLayer::ClickAt(int index, QWidget* target, QPointF pos) {
     target->setProperty("channelPointerPlayer", index);
     const QPointF local = target->mapFrom(parentWidget(), pos);
     QMouseEvent press(QEvent::MouseButtonPress, local, mapToGlobal(pos), Qt::LeftButton,
@@ -213,48 +215,64 @@ void PointerLayer::Click(int index) {
     sending = false;
 }
 
-void PointerLayer::SendKey(int index, int key) {
+QWidget* PointerLayer::KeyTarget(int index) const {
     QWidget* target = QApplication::focusWidget();
-    if (!target || target->window() != window()) {
-        target = TargetAt(QPointF(players[static_cast<std::size_t>(index)].position.x,
-                                  players[static_cast<std::size_t>(index)].position.y));
+    if (target == nullptr || target->window() != window()) {
+        const auto& player = players[static_cast<std::size_t>(index)];
+        target = TargetAt(QPointF(static_cast<qreal>(player.position.x),
+                                  static_cast<qreal>(player.position.y)));
     }
-    if (target) {
-        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
-        key_player = index;
-        QCoreApplication::sendEvent(target, &press);
-        key_player = -1;
-    }
+    return target;
 }
 
-void PointerLayer::SendMenuKey(int index, int key) {
-    if (window()->isActiveWindow()) {
-        SendKey(index, key);
-    } else {
-        SendKeyToDialog(window(), static_cast<Qt::Key>(key));
-    }
+void PointerLayer::SendKeyTo(int index, QWidget* target, int key) {
+    QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+    key_player = index;
+    QCoreApplication::sendEvent(target, &press);
+    key_player = -1;
 }
 
 bool PointerLayer::TakesPresses() const {
     return running && enabled_for && enabled_for();
 }
 
-void PointerLayer::Act(int index, int key) {
-    if (!TakesPresses()) {
+PointerLayer::Press PointerLayer::Aim(int index, int key) const {
+    Press press;
+    press.player = index;
+    press.key = key;
+    if (index < 0) {
+        press.target = ModalOver(window());
+    } else if (key == 0) {
+        const auto& player = players[static_cast<std::size_t>(index)];
+        press.position = QPointF(static_cast<qreal>(player.position.x),
+                                 static_cast<qreal>(player.position.y));
+        press.target = TargetAt(press.position);
+    } else {
+        press.target = KeyTarget(index);
+    }
+    return press;
+}
+
+void PointerLayer::Act(const Press& press) {
+    if (!TakesPresses() || press.target.isNull()) {
         return;
     }
-    if (index < 0) {
-        SendKeyToDialog(window(), static_cast<Qt::Key>(key));
+    if (press.player < 0) {
+        if (ModalOver(window()) == press.target) {
+            SendKeyToDialog(window(), static_cast<Qt::Key>(press.key));
+        }
         return;
     }
     // An earlier press opened a dialog: this one doesn't reach what is behind it.
     if (ModalOver(window()) != nullptr) {
         return;
     }
-    if (key == 0) {
-        Click(index);
-    } else {
-        SendKey(index, key);
+    if (press.key == 0) {
+        if (TargetAt(press.position) == press.target) {
+            ClickAt(press.player, press.target, press.position);
+        }
+    } else if (KeyTarget(press.player) == press.target) {
+        SendKeyTo(press.player, press.target, press.key);
     }
 }
 
@@ -350,8 +368,8 @@ void PointerLayer::Poll() {
     // dialog's event loop polls again (moving directly read pads through it) only while this poll
     // isn't waiting on the stack: Qt doesn't run a timer inside its own timeout.
     const auto act = [this](int index, int key) {
-        QMetaObject::invokeMethod(this, [this, index, key] { Act(index, key); },
-                                  Qt::QueuedConnection);
+        const Press press = Aim(index, key);
+        QMetaObject::invokeMethod(this, [this, press] { Act(press); }, Qt::QueuedConnection);
     };
 
     // Players' emulated controllers first.
@@ -495,14 +513,8 @@ void PointerLayer::Poll() {
             player.visible = false;
             player.trail.clear();
             repaint = true;
-            QMetaObject::invokeMethod(
-                this,
-                [this, i, nav] {
-                    if (TakesPresses()) {
-                        SendMenuKey(i, nav);
-                    }
-                },
-                Qt::QueuedConnection);
+            // To the page, or to the dialog over the window.
+            act(window()->isActiveWindow() ? i : -1, nav);
         };
 
         if (in_dialog && in.direct) {
