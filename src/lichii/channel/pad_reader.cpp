@@ -63,6 +63,20 @@ const Settings::PlayerInput* MappingFor(const Common::ParamPackage& device) {
     return nullptr;
 }
 
+// A binding the player's mapping may put on this device's reader: one this device (or a member
+// of its pair) supplies, or none at all (the player left it unbound). A binding read from another
+// pad or the keyboard stays with that device, and this one keeps its driver's own.
+bool BelongsTo(const Common::ParamPackage& binding, const Common::ParamPackage& device) {
+    const std::string engine = binding.Get("engine", "");
+    if (engine.empty()) {
+        return true;
+    }
+    const std::string guid = binding.Get("guid", "");
+    const std::string guid2 = device.Get("guid2", "");
+    return engine == device.Get("engine", "") && binding.Get("port", 0) == device.Get("port", 0) &&
+           (guid == device.Get("guid", "") || (!guid2.empty() && guid == guid2));
+}
+
 // Changes when the device or its mapping changes, so the inputs are made again.
 std::string KeyOf(const Common::ParamPackage& device) {
     std::string key = device.Get("engine", "") + '|' + device.Get("guid", "") + '|' +
@@ -144,10 +158,16 @@ void PadReader::Refresh() {
         auto analogs = input->GetAnalogMappingForDevice(params);
         if (mapping != nullptr) {
             for (const auto& [native, bit] : MenuButtons) {
-                buttons.insert_or_assign(native, Common::ParamPackage(mapping->buttons[native]));
+                Common::ParamPackage binding(mapping->buttons[native]);
+                if (BelongsTo(binding, params)) {
+                    buttons.insert_or_assign(native, std::move(binding));
+                }
             }
             for (const auto native : {Settings::NativeAnalog::LStick, Settings::NativeAnalog::RStick}) {
-                analogs.insert_or_assign(native, Common::ParamPackage(mapping->analogs[native]));
+                Common::ParamPackage binding(mapping->analogs[native]);
+                if (BelongsTo(binding, params)) {
+                    analogs.insert_or_assign(native, std::move(binding));
+                }
             }
         }
         for (const auto& [native, bit] : MenuButtons) {

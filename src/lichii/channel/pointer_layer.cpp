@@ -577,10 +577,28 @@ void PointerLayer::Poll() {
         }
         const auto s = static_cast<std::size_t>(slot);
         taken[s] = true;
+        // A player after the first on the keyboard alone keeps their keys beside the pad that
+        // joins them: both press, and each stick goes as far as the further of the two moves it.
+        // Player 1's keys reach the menu through the controller navigation already.
+        const Input keys = slot != 0 && inputs[s].connected ? inputs[s] : Input{};
         inputs[s] = Input{true,       true,        pad.buttons,  pad.has_gyro, pad.yaw,
                           pad.pitch,  pad.left_x,  pad.left_y,   pad.right_x,  pad.right_y};
         inputs[s].source = "pad:" + pad.guid + ":" + pad.guid2 + ":" + std::to_string(pad.port);
         inputs[s].held = pad.buttons;
+        if (keys.connected) {
+            Input& in = inputs[s];
+            in.buttons |= keys.buttons;
+            in.held |= keys.held;
+            in.source += '|' + keys.source;
+            const auto further = [](float& x, float& y, float key_x, float key_y) {
+                if (key_x * key_x + key_y * key_y > x * x + y * y) {
+                    x = key_x;
+                    y = key_y;
+                }
+            };
+            further(in.left_x, in.left_y, keys.left_x, keys.left_y);
+            further(in.right_x, in.right_y, keys.right_x, keys.right_y);
+        }
     };
     std::vector<int> owners;
     owners.reserve(snapshot.size());
