@@ -78,6 +78,9 @@ private:
     // Counts the turns into the confirmation and back, as read when a controller reports a press
     // (on its own thread): a press reported before one isn't acted on after it.
     std::atomic<int> menu_revision{0};
+    // The tile player 1's pointer (or the mouse) was last moved onto, -1 for none; read with the
+    // revision, as player 1's A presses what it points at (or the focus it moved).
+    std::atomic<int> pointer_tile{-1};
     int selected = 0;
     int focus_player = -1;
     bool confirming = false;
