@@ -688,10 +688,14 @@ void ControllersPage::Join(const std::string& device_params) {
         return;
     }
     // Player 1 goes to the first controller when it has none or only the keyboard; later ones take
-    // the first free player, and the keyboard's place only when every player is taken.
+    // the first free player, and the keyboard's place only when every player is taken. A player
+    // whose keys share the mapping with a controller (B on a pad, a stick, motion) keeps it.
     auto& players = Settings::values.players.GetValue();
+    const auto keyboard_only = [](const Settings::PlayerInput& player) {
+        return IsKeyboard(player) && !Players::ReadsController(player);
+    };
     int slot = -1;
-    if (!players[0].connected || IsKeyboard(players[0])) {
+    if (!players[0].connected || keyboard_only(players[0])) {
         slot = 0;
     }
     for (int i = 0; slot < 0 && i < Players::MaxPlayers; ++i) {
@@ -700,7 +704,7 @@ void ControllersPage::Join(const std::string& device_params) {
         }
     }
     for (int i = 0; slot < 0 && i < Players::MaxPlayers; ++i) {
-        if (IsKeyboard(players[static_cast<std::size_t>(i)])) {
+        if (keyboard_only(players[static_cast<std::size_t>(i)])) {
             slot = i;
         }
     }
