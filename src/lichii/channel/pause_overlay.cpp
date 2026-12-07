@@ -46,11 +46,18 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
         navigation, from, this,
         [this](Qt::Key key, int input, int records) {
             const int revision = menu_revision.load();
+            const qint64 tile = pointer_tile.load(); // Wide: the captures then need no padding.
             QMetaObject::invokeMethod(
                 this,
-                [this, key, input, records, revision] {
+                [this, key, input, records, revision, tile] {
                     if (revision != menu_revision.load() ||
                         !PointerLayer::NavigationKeyOwned(input, records)) {
+                        return;
+                    }
+                    // Nor does an Enter reported while player 1 pointed at one tile press
+                    // another the pointer reached since.
+                    if ((key == Qt::Key_Return || key == Qt::Key_Enter) &&
+                        tile != pointer_tile.load()) {
                         return;
                     }
                     // Controllers still report while another program is in front: only act when
@@ -305,6 +312,9 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
 void PauseOverlay::mouseMoveEvent(QMouseEvent* event) {
     const int player = event->spontaneous() ? 0 : property("channelPointerPlayer").toInt();
     const int tile = TileAt(Canvas::Map(this, event->position()));
+    if (player == 0) {
+        pointer_tile = tile;
+    }
     // Player 1's A presses the focus, so other players' pointers don't move it; they press
     // what they point at with their own A.
     if (player == 0 && tile >= 0 && tile != selected) {
