@@ -841,11 +841,12 @@ bool PointerLayer::eventFilter(QObject* watched, QEvent* event) {
                                static_cast<float>(height()));
         }
     } else if (running && !sending && event->type() == QEvent::MouseMove) {
-        // The mouse moves player 1's pointer while it is over the window. Nothing is done under
-        // the other home screens, where the pointers aren't read.
+        // The mouse moves player 1's pointer while it is over the window: the page itself (the
+        // pause menu paints its tiles on it) or anything on it. Nothing is done under the other
+        // home screens, where the pointers aren't read.
         auto* widget = qobject_cast<QWidget*>(watched);
         if (widget && widget->window() == window() && parentWidget() &&
-            parentWidget()->isAncestorOf(widget)) {
+            (widget == parentWidget() || parentWidget()->isAncestorOf(widget))) {
             const auto* mouse = static_cast<QMouseEvent*>(event);
             const QPointF pos = parentWidget()->mapFromGlobal(mouse->globalPosition());
             auto& player = players[0];

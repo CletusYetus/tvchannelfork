@@ -5987,7 +5987,8 @@ void MainWindow::ResumeFromPause() {
 void MainWindow::ResumeWhenButtonsReleased() {
     auto& hid = QtCommon::system->HIDCore();
     // A button that can press Resume (A, a single Joy-Con's own button for Enter, the logo
-    // button) is waited for however long it is held: the game would get that press. Any other
+    // button, Minus + Plus together) is waited for however long it is held: the game would get
+    // that press. Any other
     // held button (a stick left tilted, say) holds the game back 1.5 s at most.
     // What a TAS script holds is the script's, not a press of Resume: the paused game shows no
     // frames to move the script on, so it would hold the wait open. A button counts as pressed
@@ -6014,7 +6015,10 @@ void MainWindow::ResumeWhenButtonsReleased() {
                 pressed(Settings::NativeButton::A) ||
                 ((enter == Settings::NativeButton::X || enter == Settings::NativeButton::DDown) &&
                  pressed(enter)) ||
-                pressed(Settings::NativeButton::Home);
+                pressed(Settings::NativeButton::Home) ||
+                // Minus + Plus opens and closes the pause menu too (PollGuideButton()).
+                (UISettings::values.pause_menu_chord.GetValue() &&
+                 pressed(Settings::NativeButton::Plus) && pressed(Settings::NativeButton::Minus));
             held |= static_cast<u64>(controller->GetNpadButtons().raw) != 0;
         }
     }
