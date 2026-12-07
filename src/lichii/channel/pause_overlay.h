@@ -81,6 +81,9 @@ private:
     // The tile player 1's pointer (or the mouse) was last moved onto, -1 for none; read with the
     // revision, as player 1's A presses what it points at (or the focus it moved).
     std::atomic<int> pointer_tile{-1};
+    // `selected` as last announced (Announce() follows every change of it): a press on the focus
+    // reported before the focus moved isn't acted on after.
+    std::atomic<int> focus_tile{0};
     int selected = 0;
     int focus_player = -1;
     bool confirming = false;

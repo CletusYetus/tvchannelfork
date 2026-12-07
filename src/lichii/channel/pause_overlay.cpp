@@ -46,10 +46,12 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
         navigation, from, this,
         [this](Qt::Key key, int input, int records) {
             const int revision = menu_revision.load();
-            const qint64 tile = pointer_tile.load(); // Wide: the captures then need no padding.
+            // Wide: the captures then need no padding.
+            const qint64 tile = pointer_tile.load();
+            const qint64 focus = focus_tile.load();
             QMetaObject::invokeMethod(
                 this,
-                [this, key, input, records, revision, tile] {
+                [this, key, input, records, revision, tile, focus] {
                     if (revision != menu_revision.load() ||
                         !PointerLayer::NavigationKeyOwned(input, records)) {
                         return;
@@ -62,9 +64,11 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
                     }
                     // The pointer may have moved before its hover reached here: the tile it is
                     // on now, which its click would press, must be that one too.
+                    // Without the pointer it presses the focus: the one it had when reported.
                     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
-                        if (const auto at = pointers->ShownAt(0);
-                            at && TileAt(Canvas::Map(this, QPointF(mapFromGlobal(*at)))) != tile) {
+                        const auto at = pointers->ShownAt(0);
+                        if (at ? TileAt(Canvas::Map(this, QPointF(mapFromGlobal(*at)))) != tile
+                               : focus != selected) {
                             return;
                         }
                     }
@@ -206,6 +210,7 @@ QString PauseOverlay::Detail(Tile tile) const {
 }
 
 void PauseOverlay::Announce() {
+    focus_tile = selected;
     const auto tiles = Tiles();
     if (selected < 0 || selected >= tiles.size()) {
         return;
