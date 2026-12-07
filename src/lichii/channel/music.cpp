@@ -298,6 +298,10 @@ public:
     }
 
     bool home = false;
+    // Set by Release(): nothing plays again until a caller asks (Refresh(), SetHome(),
+    // SetGame()), not when the ambience being composed is done, while a file is replaced or
+    // Lichii quits.
+    bool released = false;
     u64 game = 0;
 
     void Update() {
@@ -335,6 +339,7 @@ public:
     }
 
     void Release() {
+        released = true;
         game_track.Close();
         menu_track.Close();
     }
@@ -361,10 +366,10 @@ private:
             watcher->deleteLater();
             const bool written = watcher->result();
             making = false;
-            if (written) {
-                Update();
-            } else {
+            if (!written) {
                 ambient_failed = true;
+            } else if (!released) {
+                Update();
             }
         });
         watcher->setFuture(QtConcurrent::run([path] { return WriteAmbient(path); }));
@@ -382,6 +387,7 @@ void SetHome(bool showing) {
     auto& player = Player::Instance();
     if (player.home != showing) {
         player.home = showing;
+        player.released = false;
         player.Update();
     }
 }
@@ -390,12 +396,15 @@ void SetGame(u64 program_id) {
     auto& player = Player::Instance();
     if (player.game != program_id) {
         player.game = program_id;
+        player.released = false;
         player.Update();
     }
 }
 
 void Refresh() {
-    Player::Instance().Update();
+    auto& player = Player::Instance();
+    player.released = false;
+    player.Update();
 }
 
 void Release() {
