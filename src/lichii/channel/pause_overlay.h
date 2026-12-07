@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <atomic>
+
 #include <QList>
 #include <QPointer>
 #include <QVariantAnimation>
@@ -73,6 +75,9 @@ private:
     QString title;
     ControllerNavigation* navigation;
     PointerLayer* pointers;
+    // Counts the turns into the confirmation and back, as read when a controller reports a press
+    // (on its own thread): a press reported before one isn't acted on after it.
+    std::atomic<int> menu_revision{0};
     int selected = 0;
     int focus_player = -1;
     bool confirming = false;

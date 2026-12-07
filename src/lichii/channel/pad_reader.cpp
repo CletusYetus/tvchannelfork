@@ -47,25 +47,6 @@ bool IsPadEngine(const std::string& engine) {
     return engine == "sdl" || engine == "joycon";
 }
 
-// The player whose Controls mapping uses this device, or nullptr. A Joy-Con pair is listed with
-// its left Joy-Con as guid and its right as guid2, where a pair's A is.
-const Settings::PlayerInput* MappingFor(const Common::ParamPackage& device) {
-    const std::string guid2 = device.Get("guid2", "");
-    for (const auto& player : Settings::values.players.GetValue()) {
-        if (!player.connected) {
-            continue;
-        }
-        const Common::ParamPackage a(player.buttons[Settings::NativeButton::A]);
-        const std::string a_guid = a.Get("guid", "");
-        if (a.Get("engine", "") == device.Get("engine", "") &&
-            (a_guid == device.Get("guid", "") || (!guid2.empty() && a_guid == guid2)) &&
-            a.Get("port", 0) == device.Get("port", 0)) {
-            return &player;
-        }
-    }
-    return nullptr;
-}
-
 // A binding the player's mapping may put on this device's reader: one this device (or a member
 // of its pair) supplies, or none at all (the player left it unbound). A binding read from another
 // pad or the keyboard stays with that device, and this one keeps its driver's own.
@@ -78,6 +59,35 @@ bool BelongsTo(const Common::ParamPackage& binding, const Common::ParamPackage& 
     const std::string guid2 = device.Get("guid2", "");
     return engine == device.Get("engine", "") && binding.Get("port", 0) == device.Get("port", 0) &&
            (guid == device.Get("guid", "") || (!guid2.empty() && guid == guid2));
+}
+
+// The player whose Controls mapping uses this device, or nullptr: the first whose A it supplies,
+// else the first with another menu button or stick on it (A left unbound, say). A Joy-Con pair
+// is listed with its left Joy-Con as guid and its right as guid2, where a pair's A is.
+const Settings::PlayerInput* MappingFor(const Common::ParamPackage& device) {
+    const auto on_device = [&](const std::string& binding) {
+        const Common::ParamPackage param(binding);
+        return !param.Get("engine", "").empty() && BelongsTo(param, device);
+    };
+    const auto& players = Settings::values.players.GetValue();
+    for (const auto& player : players) {
+        if (player.connected && on_device(player.buttons[Settings::NativeButton::A])) {
+            return &player;
+        }
+    }
+    for (const auto& player : players) {
+        if (!player.connected) {
+            continue;
+        }
+        const bool button = std::any_of(MenuButtons.begin(), MenuButtons.end(), [&](const auto& b) {
+            return on_device(player.buttons[b.first]);
+        });
+        if (button || on_device(player.analogs[Settings::NativeAnalog::LStick]) ||
+            on_device(player.analogs[Settings::NativeAnalog::RStick])) {
+            return &player;
+        }
+    }
+    return nullptr;
 }
 
 // Changes when the device or its mapping changes, so the inputs are made again.

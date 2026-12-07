@@ -39,17 +39,31 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
     // Queued: the controller reports presses while holding its own lock, and acting on one
     // (reconnecting players, opening settings, starting a game) takes that lock again.
     // A key from a controller another player owns acts for that player, through the pointers.
+    // The menu's revision is read as the press is reported: one queued behind a press that turned
+    // the menu into its confirmation (or back) was meant for what it showed before.
     const auto from = &ControllerNavigation::TriggerKeyboardEventFrom;
-    connect(navigation, from, this, [this](Qt::Key key, int input, int records) {
-        if (!PointerLayer::NavigationKeyOwned(input, records)) {
-            return;
-        }
-        // Controllers still report while another program is in front: only act when Lichii is.
-        if (isVisible() && QGuiApplication::applicationState() == Qt::ApplicationActive) {
-            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
-            keyPressEvent(&press);
-        }
-    }, Qt::QueuedConnection);
+    connect(
+        navigation, from, this,
+        [this](Qt::Key key, int input, int records) {
+            const int revision = menu_revision.load();
+            QMetaObject::invokeMethod(
+                this,
+                [this, key, input, records, revision] {
+                    if (revision != menu_revision.load() ||
+                        !PointerLayer::NavigationKeyOwned(input, records)) {
+                        return;
+                    }
+                    // Controllers still report while another program is in front: only act when
+                    // Lichii is.
+                    if (isVisible() &&
+                        QGuiApplication::applicationState() == Qt::ApplicationActive) {
+                        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier);
+                        keyPressEvent(&press);
+                    }
+                },
+                Qt::QueuedConnection);
+        },
+        Qt::DirectConnection);
     if (QWidget* top = parentWidget()) {
         top->installEventFilter(this);
     }
@@ -78,6 +92,7 @@ void PauseOverlay::SetConfirming(bool on) {
         return;
     }
     confirming = on;
+    ++menu_revision;
     setProperty(PointerLayer::MenuRevisionProperty,
                 property(PointerLayer::MenuRevisionProperty).toInt() + 1);
 }
