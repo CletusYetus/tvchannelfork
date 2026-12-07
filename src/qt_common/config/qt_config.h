@@ -18,6 +18,8 @@ public:
     void ReloadAllValues() override;
     void SaveAllValues() override;
     void SaveLastSeenRelease(u32 build);
+    // Saves the home screen chooser's answer: the style, the release it asked at, and whether
+    // the other home screens are on (a choice of Basic or Channel turns them on).
     void SaveLauncherStyle(Settings::LauncherStyle style, u32 asked_release);
     bool SetAddonEnabled(u64 title_id, const std::string& name, bool enabled);
     bool IsAutoGraphicsPreset();

@@ -347,8 +347,10 @@ void StyleChooser::paintEvent(QPaintEvent*) {
     p.drawText(QRect(0, title_y, Canvas::IWidth(this), 44), Qt::AlignCenter, tr("Choose your home screen"));
     p.setPen(Theme::InkSoft());
     p.setFont(Theme::Font(15, 500));
+    // Settings > General has the Interface row once Other home screens is on, which Basic and
+    // Channel turn on here.
     p.drawText(QRect(0, title_y + 46, Canvas::IWidth(this), 26), Qt::AlignCenter,
-               tr("You can change it any time in Settings → General → Interface."));
+               tr("You can change it any time in Settings → General."));
 
     for (int i = 0; i < static_cast<int>(Order.size()); ++i) {
         const auto style = Order[static_cast<std::size_t>(i)];

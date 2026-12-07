@@ -100,6 +100,7 @@ void QtConfig::SaveLauncherStyle(Settings::LauncherStyle style, u32 asked_releas
     UISettings::values.launcher_style = style;
     UISettings::values.launcher_style_asked_release = asked_release;
     BeginGroup(Settings::TranslateCategory(Settings::Category::Ui));
+    WriteSettingGeneric(&UISettings::values.alternate_home_screens);
     WriteSettingGeneric(&UISettings::values.launcher_style);
     WriteSettingGeneric(&UISettings::values.launcher_style_asked_release);
     EndGroup();

@@ -826,12 +826,11 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     const auto whats_new_action = WhatsNewDialog::OnStartup(
         build, UISettings::values.last_seen_release.GetValue(), first_start, launching_content,
         LICHII_USE_PENDING_RELEASE_NOTES);
-    // The home screen chooser shows once per release, in place of What's New.
+    // The home screen chooser comes first; What's New, when due, follows once a home is chosen.
     const bool ask_launcher_style = Channel::ShouldAskLauncherStyle(
         build, UISettings::values.launcher_style_asked_release.GetValue(), launching_content,
         UISettings::values.alternate_home_screens.GetValue());
-    if (whats_new_action == WhatsNewDialog::StartupAction::Remember ||
-        (ask_launcher_style && whats_new_action == WhatsNewDialog::StartupAction::Show)) {
+    if (whats_new_action == WhatsNewDialog::StartupAction::Remember) {
         config->SaveLastSeenRelease(build);
     }
     if (!launch_home) {
@@ -977,10 +976,10 @@ MainWindow::MainWindow(bool has_broken_vulkan)
     }
 
     ApplyLauncherStyle(SavedLauncherStyle());
+    startup_whats_new_pending = whats_new_action == WhatsNewDialog::StartupAction::Show;
     if (ask_launcher_style) {
         QTimer::singleShot(0, this, [this] { ShowLauncherStyleChooser(true); });
-    } else if (whats_new_action == WhatsNewDialog::StartupAction::Show) {
-        startup_whats_new_pending = true;
+    } else if (startup_whats_new_pending) {
         QTimer::singleShot(0, this, &MainWindow::MaybeShowStartupWhatsNew);
     }
 }
@@ -5704,8 +5703,17 @@ Settings::LauncherStyle MainWindow::SavedLauncherStyle() {
 }
 
 void MainWindow::ShowLauncherStyleChooser(bool startup) {
+    // With the other home screens off, only the first start's offer shows it (see
+    // Channel::ShouldAskLauncherStyle). Lichii's own home is the one shown then, and selected.
+    const bool first_offer =
+        startup &&
+        UISettings::values.launcher_style_asked_release.GetValue() == Channel::NeverAsked;
     if (emulation_running || findChild<Channel::StyleChooser*>() ||
-        !UISettings::values.alternate_home_screens.GetValue()) {
+        (!UISettings::values.alternate_home_screens.GetValue() && !first_offer)) {
+        // What's New, if it waited for the chooser, still shows.
+        if (startup) {
+            QTimer::singleShot(0, this, &MainWindow::MaybeShowStartupWhatsNew);
+        }
         return;
     }
     home_stack->setEnabled(false);
@@ -5719,9 +5727,18 @@ void MainWindow::ShowLauncherStyleChooser(bool startup) {
                 const u32 asked = startup
                                       ? build
                                       : UISettings::values.launcher_style_asked_release.GetValue();
+                // Basic and Channel come with the other home screens: choosing one turns them on
+                // (saved with the choice). Choosing Lichii leaves them as they were.
+                UISettings::values.alternate_home_screens = Channel::AlternatesAfterChoice(
+                    style, Settings::LauncherStyle::Spotlight,
+                    UISettings::values.alternate_home_screens.GetValue());
                 ApplyLauncherStyle(style);
                 config->SaveLauncherStyle(restart_style.value_or(active_launcher_style),
                                           asked == Channel::NeverAsked ? build : asked);
+                // What's New, when due at this start, follows the choice.
+                if (startup) {
+                    QTimer::singleShot(0, this, &MainWindow::MaybeShowStartupWhatsNew);
+                }
             });
 }
 
@@ -7204,8 +7221,10 @@ void MainWindow::OnInstallDecryptionKeys() {
 }
 
 void MainWindow::MaybeShowStartupWhatsNew() {
+    // The home screen chooser asks first: its choice shows What's New (ShowLauncherStyleChooser).
     if (!startup_whats_new_pending || !isVisible() || UISettings::values.first_start.GetValue() ||
-        boot_in_progress || emulation_running || close_pending) {
+        boot_in_progress || emulation_running || close_pending ||
+        (style_chooser && style_chooser->isVisible())) {
         return;
     }
     constexpr auto retry_connection = Qt::ConnectionType(Qt::QueuedConnection |

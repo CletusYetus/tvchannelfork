@@ -11,17 +11,27 @@ namespace Channel {
 // launcher_style_asked_release before the chooser was ever shown.
 inline constexpr std::uint32_t NeverAsked = 0xFFFFFFFFu;
 
-// Whether the style chooser should appear at this start. Only once the other home screens are
-// turned on; then it appears once per release: on the very first start, and again whenever the
-// release number changes. Local builds carry release 0, so they ask once and then remember 0.
-// Never while launching a game from the command line.
+// Whether the style chooser should appear at this start. Never while launching a game from the
+// command line. On the first start that has it (the chooser was never shown), it appears once
+// whether or not the other home screens are turned on, with Lichii's own home selected, so
+// choosing that keeps the home as it was. With them on, it appears again whenever the release
+// number changes. Local builds carry release 0, so they ask once and then remember 0.
 [[nodiscard]] constexpr bool ShouldAskLauncherStyle(std::uint32_t build, std::uint32_t asked,
                                                     bool launching_content,
                                                     bool alternates_enabled) {
-    if (launching_content || !alternates_enabled) {
+    if (launching_content) {
         return false;
     }
-    return asked == NeverAsked || asked != build;
+    return asked == NeverAsked || (alternates_enabled && asked != build);
+}
+
+// Whether the other home screens are on after choosing `chosen` in the chooser: any home but
+// Lichii's own (`standard`) comes with them, so choosing one turns them on. Choosing Lichii's own
+// leaves them as they were.
+template <typename Style>
+[[nodiscard]] constexpr bool AlternatesAfterChoice(Style chosen, Style standard,
+                                                   bool alternates_enabled) {
+    return alternates_enabled || chosen != standard;
 }
 
 // The home screen to show: the saved one only when the other home screens are turned on. Style
