@@ -61,13 +61,38 @@ bool BelongsTo(const Common::ParamPackage& binding, const Common::ParamPackage& 
            (guid == device.Get("guid", "") || (!guid2.empty() && guid == guid2));
 }
 
+// As BelongsTo, for a stick too: one built from buttons (analog_from_button) is this device's
+// when each of its bound parts is, and at least one is bound. A part on another device keeps the
+// whole stick off this reader, so another pad's buttons never move this one's stick.
+bool StickBelongsTo(const Common::ParamPackage& binding, const Common::ParamPackage& device) {
+    if (binding.Get("engine", "") != "analog_from_button") {
+        return BelongsTo(binding, device);
+    }
+    bool any = false;
+    for (const char* name : {"up", "down", "left", "right", "modifier"}) {
+        const std::string part = binding.Get(name, "");
+        if (part.empty() || part == "[empty]") {
+            continue;
+        }
+        const Common::ParamPackage button(part);
+        if (button.Get("engine", "").empty()) {
+            continue;
+        }
+        if (!BelongsTo(button, device)) {
+            return false;
+        }
+        any = true;
+    }
+    return any;
+}
+
 // The player whose Controls mapping uses this device, or nullptr: the first whose A it supplies,
 // else the first with another menu button or stick on it (A left unbound, say). A Joy-Con pair
 // is listed with its left Joy-Con as guid and its right as guid2, where a pair's A is.
 const Settings::PlayerInput* MappingFor(const Common::ParamPackage& device) {
     const auto on_device = [&](const std::string& binding) {
         const Common::ParamPackage param(binding);
-        return !param.Get("engine", "").empty() && BelongsTo(param, device);
+        return !param.Get("engine", "").empty() && StickBelongsTo(param, device);
     };
     const auto& players = Settings::values.players.GetValue();
     for (const auto& player : players) {
@@ -178,7 +203,7 @@ void PadReader::Refresh() {
             }
             for (const auto native : {Settings::NativeAnalog::LStick, Settings::NativeAnalog::RStick}) {
                 Common::ParamPackage binding(mapping->analogs[native]);
-                if (BelongsTo(binding, params)) {
+                if (StickBelongsTo(binding, params)) {
                     analogs.insert_or_assign(native, std::move(binding));
                 }
             }
