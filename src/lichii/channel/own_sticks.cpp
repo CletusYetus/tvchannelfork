@@ -8,6 +8,7 @@
 #include <utility>
 
 #include <QCoreApplication>
+#include <QPointer>
 #include <QTimer>
 
 #include "common/common_types.h"
@@ -50,7 +51,8 @@ struct State {
     Table table;
     // GUI thread only: the records the table was built from.
     std::optional<std::array<Settings::PlayerInput, 10>> seen;
-    QTimer* timer = nullptr;
+    // The application's: gone with it, should a last user let go after.
+    QPointer<QTimer> timer;
     std::size_t users = 0;
 };
 
@@ -108,7 +110,9 @@ void Release() {
     if (--state.users > 0) {
         return;
     }
-    state.timer->stop();
+    if (state.timer) {
+        state.timer->stop();
+    }
     state.seen.reset();
     Table old;
     {
@@ -122,7 +126,7 @@ void Release() {
 std::shared_ptr<void> Use() {
     State& state = GetState();
     if (state.users++ == 0) {
-        if (state.timer == nullptr) {
+        if (state.timer.isNull()) {
             state.timer = new QTimer(QCoreApplication::instance());
             state.timer->setInterval(RefreshMs);
             QObject::connect(state.timer, &QTimer::timeout, [] { Refresh(); });
