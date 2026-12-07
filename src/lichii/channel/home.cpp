@@ -485,7 +485,7 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
     // keep their mappings but feed nothing, so their controllers can act for another player.
     navigation->SetConnectedOnly(true);
     // Sticks as far as they move for player 1 (see OwnSticks).
-    navigation->SetStickReader(OwnSticks::ForNavigation());
+    navigation->SetStickReader(OwnSticks::ForNavigation(hid_core_));
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);

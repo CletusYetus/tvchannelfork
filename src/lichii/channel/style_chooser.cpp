@@ -174,7 +174,7 @@ StyleChooser::StyleChooser(Settings::LauncherStyle current, Core::HID::HIDCore& 
     // The window's pointer layer reads controllers here too: one route each (see PointerLayer).
     navigation->SetConnectedOnly(true);
     // Sticks as far as they move for player 1 (see OwnSticks).
-    navigation->SetStickReader(OwnSticks::ForNavigation());
+    navigation->SetStickReader(OwnSticks::ForNavigation(hid_core));
     setAttribute(Qt::WA_OpaquePaintEvent);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);

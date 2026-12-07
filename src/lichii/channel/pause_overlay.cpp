@@ -29,7 +29,7 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
     // Its pointer layer reads controllers too: one route each (see PointerLayer).
     navigation->SetConnectedOnly(true);
     // Sticks as far as they move for player 1 (see OwnSticks).
-    navigation->SetStickReader(OwnSticks::ForNavigation());
+    navigation->SetStickReader(OwnSticks::ForNavigation(hid_core));
     setAttribute(Qt::WA_TranslucentBackground);
     setAttribute(Qt::WA_DeleteOnClose);
     setFocusPolicy(Qt::StrongFocus);

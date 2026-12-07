@@ -132,7 +132,7 @@ void PointerLayer::UpdateRunning() {
         last_poll = clock.elapsed();
         pads->Refresh();
         pad_refresh.start();
-        own_sticks = OwnSticks::Use();
+        own_sticks = OwnSticks::Use(hid_core);
         poll_timer.start();
     } else {
         poll_timer.stop();

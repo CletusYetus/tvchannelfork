@@ -15,6 +15,8 @@
 #include "common/input.h"
 #include "common/param_package.h"
 #include "common/settings.h"
+#include "hid_core/frontend/emulated_controller.h"
+#include "hid_core/hid_core.h"
 #include "lichii/channel/own_sticks.h"
 
 namespace Channel::OwnSticks {
@@ -35,6 +37,9 @@ struct Stick {
     // each, in StickParts' order). A rebuild that leaves both keeps the modifier's latch.
     std::string binding;
     u64 theirs = 0;
+    // The emulated controller's input generation the latch follows: one made again since (a
+    // reload) made its stick again too, with the modifier off.
+    u64 generation = 0;
     float modifier_scale = 0.5f;
     // The modifier as the emulated stick has it when it is mapped with toggle (stick_from_buttons'
     // UpdateModButtonStatus): each press turns it on or off. ModifierOn, and ModifierHeld while
@@ -58,6 +63,8 @@ struct State {
     // The application's: gone with it, should a last user let go after.
     QPointer<QTimer> timer;
     std::size_t users = 0;
+    // The emulated controllers, set (under `mutex`) by Use before any stick is built.
+    Core::HID::HIDCore* hid_core = nullptr;
 };
 
 // Never destroyed: the input engines are gone by then.
@@ -66,12 +73,19 @@ State& GetState() {
     return *state;
 }
 
+// How many times record `record`'s emulated controller made its input devices again.
+u64 Generation(const Core::HID::HIDCore* hid_core, std::size_t record) {
+    const auto* controller = hid_core ? hid_core->GetEmulatedControllerByIndex(record) : nullptr;
+    return controller ? controller->GetInputGeneration() : 0;
+}
+
 bool SameBindings(const Settings::PlayerInput& a, const Settings::PlayerInput& b) {
     return a.connected == b.connected && a.buttons == b.buttons && a.analogs == b.analogs &&
            a.motions == b.motions;
 }
 
-Table Build(const std::array<Settings::PlayerInput, 10>& players) {
+Table Build(const std::array<Settings::PlayerInput, 10>& players,
+            const Core::HID::HIDCore* hid_core) {
     constexpr std::size_t a = Settings::NativeButton::A;
     constexpr std::array<const char*, 5> names{"up", "down", "left", "right", "modifier"};
     Table table;
@@ -96,6 +110,7 @@ Table Build(const std::array<Settings::PlayerInput, 10>& players) {
             const std::array<bool, 5> theirs{others.up, others.down, others.left, others.right,
                                              others.modifier};
             stick->binding = binding;
+            stick->generation = Generation(hid_core, record);
             for (std::size_t p = 0; p < theirs.size(); ++p) {
                 stick->theirs |= theirs[p] ? u64{1} << p : u64{0};
             }
@@ -131,8 +146,12 @@ void Release() {
 
 } // namespace
 
-std::shared_ptr<void> Use() {
+std::shared_ptr<void> Use(Core::HID::HIDCore& hid_core) {
     State& state = GetState();
+    {
+        std::scoped_lock<std::mutex> lock{state.mutex};
+        state.hid_core = &hid_core;
+    }
     if (state.users++ == 0) {
         if (state.timer.isNull()) {
             state.timer = new QTimer(QCoreApplication::instance());
@@ -156,16 +175,19 @@ void Refresh() {
         return;
     }
     state.seen = players;
-    Table table = Build(players);
+    Table table = Build(players, state.hid_core);
     {
         std::scoped_lock<std::mutex> lock{state.mutex};
         // A stick built from what it was built from before keeps its modifier's latch: the
-        // emulated stick keeps its own when another player's mapping changes.
+        // emulated stick keeps its own when another player's mapping changes. Not when its
+        // controller was reloaded since (Settings, a game starting or closing): that made the
+        // emulated stick again, with the modifier off.
         for (std::size_t record = 0; record < Records; ++record) {
             for (std::size_t s = 0; s < Sticks; ++s) {
                 const auto& old = state.table[record][s];
                 const auto& now = table[record][s];
-                if (old && now && old->binding == now->binding && old->theirs == now->theirs) {
+                if (old && now && old->binding == now->binding && old->theirs == now->theirs &&
+                    old->generation == now->generation) {
                     now->modifier_latch = old->modifier_latch;
                 }
             }
@@ -184,6 +206,13 @@ std::optional<Players::OwnStick> Read(std::size_t record, std::size_t stick) {
     Stick* const entry = state.table[record][stick].get();
     if (entry == nullptr) {
         return std::nullopt;
+    }
+    // A reload with the records unchanged makes the emulated stick again too, without a rebuild
+    // here: the modifier starts off with it.
+    if (const u64 generation = Generation(state.hid_core, record);
+        generation != entry->generation) {
+        entry->generation = generation;
+        entry->modifier_latch = 0;
     }
     Players::StickParts pressed;
     const std::array<bool*, 5> fields{&pressed.up, &pressed.down, &pressed.left, &pressed.right,
@@ -216,9 +245,9 @@ std::optional<Players::OwnStick> Read(std::size_t record, std::size_t stick) {
     return Players::OwnButtonStick(pressed, {}, entry->modifier_scale);
 }
 
-ControllerNavigation::StickReader ForNavigation() {
-    return [use = Use()](std::size_t record,
-                         std::size_t stick) -> std::optional<Common::Input::StickStatus> {
+ControllerNavigation::StickReader ForNavigation(Core::HID::HIDCore& hid_core) {
+    return [use = Use(hid_core)](std::size_t record,
+                                 std::size_t stick) -> std::optional<Common::Input::StickStatus> {
         const auto own = Read(record, stick);
         if (!own) {
             return std::nullopt;

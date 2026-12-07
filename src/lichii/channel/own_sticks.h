@@ -10,6 +10,10 @@
 #include "lichii/channel/players.h"
 #include "lichii/util/controller_navigation.h"
 
+namespace Core::HID {
+class HIDCore;
+}
+
 // The sticks of the player records as far as they move for their own players. A stick made from
 // buttons with a part on another player's controller (Players::OthersStickParts) is read part by
 // part, through input devices of its own, so that player's direction doesn't cancel the opposite
@@ -19,8 +23,8 @@ namespace Channel::OwnSticks {
 
 // Keeps the reader up to date with the player records while a returned handle lives: now, then a
 // few times a second. When the last handle goes, every input device it made is let go. GUI
-// thread only.
-[[nodiscard]] std::shared_ptr<void> Use();
+// thread only. `hid_core` holds the emulated controllers, which it follows through their reloads.
+[[nodiscard]] std::shared_ptr<void> Use(Core::HID::HIDCore& hid_core);
 
 // Brings the reader up to date with the player records now, while a handle lives. GUI thread only.
 void Refresh();
@@ -32,6 +36,6 @@ void Refresh();
 std::optional<Players::OwnStick> Read(std::size_t record, std::size_t stick);
 
 // A ControllerNavigation::StickReader that reads through Read, with a handle of its own.
-ControllerNavigation::StickReader ForNavigation();
+ControllerNavigation::StickReader ForNavigation(Core::HID::HIDCore& hid_core);
 
 } // namespace Channel::OwnSticks
