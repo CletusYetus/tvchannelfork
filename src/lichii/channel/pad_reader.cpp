@@ -47,15 +47,18 @@ bool IsPadEngine(const std::string& engine) {
     return engine == "sdl" || engine == "joycon";
 }
 
-// The player whose Controls mapping uses this device, or nullptr.
+// The player whose Controls mapping uses this device, or nullptr. A Joy-Con pair is listed with
+// its left Joy-Con as guid and its right as guid2, where a pair's A is.
 const Settings::PlayerInput* MappingFor(const Common::ParamPackage& device) {
+    const std::string guid2 = device.Get("guid2", "");
     for (const auto& player : Settings::values.players.GetValue()) {
         if (!player.connected) {
             continue;
         }
         const Common::ParamPackage a(player.buttons[Settings::NativeButton::A]);
+        const std::string a_guid = a.Get("guid", "");
         if (a.Get("engine", "") == device.Get("engine", "") &&
-            a.Get("guid", "") == device.Get("guid", "") &&
+            (a_guid == device.Get("guid", "") || (!guid2.empty() && a_guid == guid2)) &&
             a.Get("port", 0) == device.Get("port", 0)) {
             return &player;
         }
