@@ -31,6 +31,10 @@ constexpr int RefreshMs = 250;
 // none, so it never moves.
 struct Stick {
     std::array<std::unique_ptr<Common::Input::InputDevice>, 5> parts;
+    // What it was built from: the stick's binding, and which parts are another player's (a bit
+    // each, in StickParts' order). A rebuild that leaves both keeps the modifier's latch.
+    std::string binding;
+    u64 theirs = 0;
     float modifier_scale = 0.5f;
     // The modifier as the emulated stick has it when it is mapped with toggle (stick_from_buttons'
     // UpdateModButtonStatus): each press turns it on or off. ModifierOn, and ModifierHeld while
@@ -91,6 +95,10 @@ Table Build(const std::array<Settings::PlayerInput, 10>& players) {
             stick->modifier_scale = params.Get("modifier_scale", 0.5f);
             const std::array<bool, 5> theirs{others.up, others.down, others.left, others.right,
                                              others.modifier};
+            stick->binding = binding;
+            for (std::size_t p = 0; p < theirs.size(); ++p) {
+                stick->theirs |= theirs[p] ? u64{1} << p : u64{0};
+            }
             for (std::size_t p = 0; p < names.size(); ++p) {
                 const std::string input = params.Get(names[p], "");
                 if (theirs[p] || input.empty() || input == "[empty]") {
@@ -151,6 +159,17 @@ void Refresh() {
     Table table = Build(players);
     {
         std::scoped_lock<std::mutex> lock{state.mutex};
+        // A stick built from what it was built from before keeps its modifier's latch: the
+        // emulated stick keeps its own when another player's mapping changes.
+        for (std::size_t record = 0; record < Records; ++record) {
+            for (std::size_t s = 0; s < Sticks; ++s) {
+                const auto& old = state.table[record][s];
+                const auto& now = table[record][s];
+                if (old && now && old->binding == now->binding && old->theirs == now->theirs) {
+                    now->modifier_latch = old->modifier_latch;
+                }
+            }
+        }
         std::swap(table, state.table);
     }
     // The old table goes here, outside the lock: see State::mutex.

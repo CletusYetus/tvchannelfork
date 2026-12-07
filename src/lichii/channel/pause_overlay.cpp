@@ -107,6 +107,13 @@ void PauseOverlay::SetConfirming(bool on) {
         return;
     }
     confirming = on;
+    // The tiles moved under a pointer that may stay still (it sends no new hover): the tile it is
+    // on in the new layout, none while it doesn't show.
+    if (const auto at = pointers->ShownAt(0)) {
+        pointer_tile = TileAt(Canvas::Map(this, QPointF(mapFromGlobal(*at))));
+    } else {
+        pointer_tile = -1;
+    }
     ++menu_revision;
     setProperty(PointerLayer::MenuRevisionProperty,
                 property(PointerLayer::MenuRevisionProperty).toInt() + 1);

@@ -15,12 +15,13 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QByteArray>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QFutureWatcher>
-#include <QHash>
 #include <QHBoxLayout>
+#include <QHash>
 #include <QIcon>
 #include <QKeyEvent>
 #include <QLineF>
@@ -2129,22 +2130,33 @@ qreal SmoothStep(qreal x) {
     return x * x * (3 - 2 * x);
 }
 
-// Player 1's auto bindings and kept keys as saved in the config: one line each.
+// Player 1's auto bindings and kept keys as saved in the config: one line each, in URL-safe
+// Base64, as the config file keeps a value on one line.
+constexpr auto SavedLinesEncoding = QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals;
+
 std::string JoinLines(const std::vector<std::string>& lines) {
     std::string out;
     for (const auto& line : lines) {
         out += line;
         out += '\n';
     }
-    return out;
+    return QByteArray::fromStdString(out).toBase64(SavedLinesEncoding).toStdString();
 }
 
+// None when the text isn't what JoinLines wrote.
 std::vector<std::string> SplitLines(const std::string& text) {
+    const auto decoded = QByteArray::fromBase64Encoding(
+        QByteArray::fromStdString(text),
+        SavedLinesEncoding | QByteArray::AbortOnBase64DecodingErrors);
+    if (!decoded) {
+        return {};
+    }
+    const std::string plain = decoded.decoded.toStdString();
     std::vector<std::string> lines;
     std::size_t start = 0;
-    for (std::size_t end = text.find('\n'); end != std::string::npos;
-         end = text.find('\n', start)) {
-        lines.push_back(text.substr(start, end - start));
+    for (std::size_t end = plain.find('\n'); end != std::string::npos;
+         end = plain.find('\n', start)) {
+        lines.push_back(plain.substr(start, end - start));
         start = end + 1;
     }
     return lines;
@@ -2407,11 +2419,13 @@ void Home::CheckPlayerOne() {
         keys_before_pad =
             LoadKeys(UISettings::values.channel_keys_before_pad.GetValue(), players[0]);
     }
-    // Saved with the config whatever this check decides, so a restart picks up where it left.
-    const auto save = qScopeGuard([this] {
+    // Saved with the config whatever this check decides, so a restart picks up where it left;
+    // before ControllersChanged too, which saves the config.
+    const auto remember = [this] {
         UISettings::values.channel_auto_bindings = JoinLines(auto_bindings);
         UISettings::values.channel_keys_before_pad = SaveKeys(keys_before_pad);
-    });
+    };
+    const auto save = qScopeGuard(remember);
     const auto uses = [](const Settings::PlayerInput& player, const Common::ParamPackage& pad) {
         const Common::ParamPackage a(player.buttons[Settings::NativeButton::A]);
         return a.Get("engine", "") == pad.Get("engine", "") &&
@@ -2474,10 +2488,12 @@ void Home::CheckPlayerOne() {
     // loses nothing the player made.
     const bool own_choice = !auto_bindings.empty() && bindings(one) == auto_bindings;
     // Player 1 without a controller: none at all, the keyboard, or a controller that isn't
-    // plugged in, when Lichii starts or when Lichii chose it. A mapping without A that binds
-    // something else is the player's own and stays.
+    // plugged in, when Lichii chose it, or when Lichii starts with no choice of its own on record.
+    // A mapping without A that binds something else is the player's own and stays, as does one
+    // the player changed since Lichii last set it.
     const bool unbound = engine.empty() && !Players::HasBindings(one);
-    const bool empty = !one.connected || unbound || (pad_missing && (first || own_choice));
+    const bool empty = !one.connected || unbound ||
+                       (pad_missing && ((first && auto_bindings.empty()) || own_choice));
     // A keyboard player 1 takes a free pad only on the keyboard alone: a mapping that reads a
     // controller too (A on a key, a stick on a pad) is the player's own and stays.
     const bool keyboard_only = engine == "keyboard" && !Players::ReadsController(one);
@@ -2511,6 +2527,7 @@ void Home::CheckPlayerOne() {
     }
     if (assigned) {
         auto_bindings = bindings(players[0]);
+        remember();
         ControllersPage::ReleaseHandheld(hid_core);
         if (auto* controller = hid_core.GetEmulatedControllerByIndex(0)) {
             controller->ReloadFromSettings();

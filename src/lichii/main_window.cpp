@@ -6004,11 +6004,14 @@ void MainWindow::ResumeWhenButtonsReleased() {
             const auto values = controller->GetButtonsValues();
             const auto pressed = [&](Settings::NativeButton::Values button) {
                 const auto& value = values[button];
+                const auto param = controller->GetButtonParam(button);
                 // A toggle binding's value stays latched after it is let go; its lock is the
-                // physical hold. Latched, it still holds the game back 1.5 s at most (`held`).
-                const bool down = value.toggle ? value.locked : value.value;
-                return down && value.uuid ==
-                                   Common::UUID{controller->GetButtonParam(button).Get("guid", "")};
+                // physical hold, or its release for an inverted binding (the lock follows the
+                // inverted state, which the controller doesn't keep). Latched, it still holds the
+                // game back 1.5 s at most (`held`).
+                const bool inverted = param.Get("inverted", false) != 0;
+                const bool down = value.toggle ? value.locked != inverted : value.value;
+                return down && value.uuid == Common::UUID{param.Get("guid", "")};
             };
             const auto enter = ControllerNavigation::EnterButton(controller->GetNpadStyleIndex());
             pressing |=
