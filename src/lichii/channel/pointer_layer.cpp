@@ -290,11 +290,19 @@ PointerLayer::Press PointerLayer::Aim(int index, int key) const {
     } else {
         press.target = KeyTarget(index);
     }
+    if (press.target) {
+        press.revision = press.target->property(MenuRevisionProperty);
+    }
     return press;
 }
 
 void PointerLayer::Act(const Press& press) {
     if (!TakesPresses() || press.target.isNull()) {
+        return;
+    }
+    // What it was aimed at changed in place since, by another route (a mapped controller's
+    // Enter, a key): its controls there may be others now.
+    if (press.target->property(MenuRevisionProperty) != press.revision) {
         return;
     }
     // Every press of a poll is aimed before the first runs. One that reached this widget may have

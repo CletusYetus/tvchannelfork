@@ -65,6 +65,9 @@ private:
     QString Detail(Tile tile) const;
     /// Names the focused button for screen readers.
     void Announce();
+    /// Turns the menu into its close confirmation or back, as a change pointer presses aimed
+    /// before it don't reach (see PointerLayer::MenuRevisionProperty).
+    void SetConfirming(bool on);
 
     QPointer<QWidget> anchor;
     QString title;

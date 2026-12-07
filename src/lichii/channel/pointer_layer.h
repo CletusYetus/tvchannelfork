@@ -16,6 +16,7 @@
 #include <QPointF>
 #include <QPointer>
 #include <QTimer>
+#include <QVariant>
 #include <QWidget>
 
 #include "common/common_types.h"
@@ -43,6 +44,9 @@ class PointerLayer final : public QWidget {
 
 public:
     static constexpr int MaxPlayers = 8;
+    // A widget whose controls change in place (a menu turning into its confirmation) counts its
+    // changes in this property: a press aimed before one isn't delivered after it.
+    static constexpr const char* MenuRevisionProperty = "channelMenuRevision";
 
     PointerLayer(Core::HID::HIDCore& hid_core, InputCommon::InputSubsystem* input,
                  QWidget* parent);
@@ -119,6 +123,7 @@ private:
         int player = -1;
         int key = 0;
         u64 poll = 0;
+        QVariant revision; // The target's MenuRevisionProperty when aimed.
     };
     Press Aim(int player, int key) const;
     // Runs a press once the poll has returned (see Poll), only where it was aimed: not on a page

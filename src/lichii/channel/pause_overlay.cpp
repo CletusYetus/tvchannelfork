@@ -73,6 +73,15 @@ PauseOverlay::~PauseOverlay() {
     delete navigation;
 }
 
+void PauseOverlay::SetConfirming(bool on) {
+    if (confirming == on) {
+        return;
+    }
+    confirming = on;
+    setProperty(PointerLayer::MenuRevisionProperty,
+                property(PointerLayer::MenuRevisionProperty).toInt() + 1);
+}
+
 void PauseOverlay::Reposition() {
     QWidget* target = anchor && anchor->isVisible() ? anchor.data() : parentWidget();
     if (!target) {
@@ -183,7 +192,7 @@ void PauseOverlay::Press(int index) {
         emit ResumeRequested();
         break;
     case Tile::Close:
-        confirming = true;
+        SetConfirming(true);
         selected = 1; // Default to keeping the game.
         Announce();
         update();
@@ -204,7 +213,7 @@ void PauseOverlay::Press(int index) {
         emit CloseRequested();
         break;
     case Tile::ConfirmNo:
-        confirming = false;
+        SetConfirming(false);
         selected = 2;
         Announce();
         update();
@@ -259,7 +268,7 @@ void PauseOverlay::keyPressEvent(QKeyEvent* event) {
             break;
         }
         if (confirming) {
-            confirming = false;
+            SetConfirming(false);
             selected = 2;
         } else {
             emit ResumeRequested();
