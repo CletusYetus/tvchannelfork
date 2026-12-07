@@ -60,6 +60,14 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
                         tile != pointer_tile.load()) {
                         return;
                     }
+                    // The pointer may have moved before its hover reached here: the tile it is
+                    // on now, which its click would press, must be that one too.
+                    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+                        if (const auto at = pointers->ShownAt(0);
+                            at && TileAt(Canvas::Map(this, QPointF(mapFromGlobal(*at)))) != tile) {
+                            return;
+                        }
+                    }
                     // Controllers still report while another program is in front: only act when
                     // Lichii is.
                     if (isVisible() &&
