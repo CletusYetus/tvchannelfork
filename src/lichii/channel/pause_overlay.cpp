@@ -69,6 +69,8 @@ PauseOverlay::PauseOverlay(QWidget* anchor_, const QString& game_title,
 
 PauseOverlay::~PauseOverlay() {
     navigation->UnloadController();
+    // Not a child of this overlay (ControllerNavigation keeps no parent).
+    delete navigation;
 }
 
 void PauseOverlay::Reposition() {

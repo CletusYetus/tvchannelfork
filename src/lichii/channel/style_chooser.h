@@ -25,6 +25,7 @@ class StyleChooser final : public QWidget {
 
 public:
     StyleChooser(Settings::LauncherStyle current, Core::HID::HIDCore& hid_core, QWidget* parent);
+    ~StyleChooser() override;
 
     // The previews in chooser order: Lichii, Basic, Channel.
     static constexpr std::array<Settings::LauncherStyle, 3> Order{

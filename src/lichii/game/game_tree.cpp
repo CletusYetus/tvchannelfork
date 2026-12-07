@@ -210,8 +210,9 @@ protected:
     }
 };
 
-// The old list's rows (Basic): the style draws them, with every picture at the folder icons' size
-// so game logos line up with the folders.
+// The old list's rows (Basic): the style draws them. Folder pictures take the folder icons'
+// size. Game pictures take View > Artwork size: Automatic lines them up with the folders, and
+// None leaves them out.
 class ClassicRowDelegate final : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
@@ -219,10 +220,23 @@ public:
 protected:
     void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
         QStyledItemDelegate::initStyleOption(option, index);
-        if (option->features & QStyleOptionViewItem::HasDecoration) {
-            const int size = static_cast<int>(UISettings::values.folder_icon_size.GetValue());
-            option->decorationSize = QSize(size, size);
+        if ((option->features & QStyleOptionViewItem::HasDecoration) == 0) {
+            return;
         }
+        const int folder = static_cast<int>(UISettings::values.folder_icon_size.GetValue());
+        int size = folder;
+        if (index.data(GameListItem::TypeRole).toInt() ==
+            static_cast<int>(GameListItemType::Game)) {
+            const u32 setting = UISettings::CurrentGameIconSize().GetValue();
+            size =
+                setting == UISettings::AutomaticGameIconSize ? folder : static_cast<int>(setting);
+        }
+        if (size <= 0) {
+            option->features &= ~QStyleOptionViewItem::HasDecoration;
+            option->icon = {};
+            return;
+        }
+        option->decorationSize = QSize(size, size);
     }
 };
 
@@ -328,7 +342,9 @@ void GameTree::SetModel(QAbstractItemModel* model) {
 
 void GameTree::UpdateIconSize() {
     if (UISettings::ClassicWindow()) {
-        // The old rows take the icon at the size the library loaded it.
+        // The old rows read the size as they are drawn (ClassicRowDelegate): lay them out again.
+        scheduleDelayedItemsLayout();
+        viewport()->update();
         return;
     }
     const auto setting = UISettings::values.game_icon_size.GetValue();
@@ -344,7 +360,10 @@ void GameTree::UpdateIconSize() {
 
 void GameTree::resizeEvent(QResizeEvent* event) {
     QTreeView::resizeEvent(event);
-    UpdateIconSize();
+    // The old rows' sizes don't depend on the width.
+    if (!UISettings::ClassicWindow()) {
+        UpdateIconSize();
+    }
 }
 
 void GameTree::SaveInterfaceLayout() {

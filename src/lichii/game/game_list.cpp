@@ -525,6 +525,10 @@ void GameList::OnPopulate() {
 }
 
 void GameList::PopulateAsync(QVector<UISettings::GameDir>& game_dirs) {
+    if (UISettings::ClassicWindow()) {
+        // The scan builds the folder rows off the GUI thread, from the icons looked up here.
+        ResolveClassicFolderIcons();
+    }
     item_model->PopulateAsync(game_dirs);
 }
 
@@ -1212,10 +1216,16 @@ void GameList::AddGamePopup(Spotlight::Menu& context_menu, u64 program_id, const
     clear_favorites->setVisible(!UISettings::values.favorited_ids.empty());
     connect(clear_favorites, &QAction::triggered, this, [this] {
         if (UISettings::ClassicWindow()) {
-            // Basic's Favorites group holds a copy of each favourite: those go too.
-            const auto favorites = UISettings::values.favorited_ids;
-            for (const u64 favorite : favorites) {
-                item_model->ToggleFavorite(favorite);
+            // Basic's Favorites group holds a copy of each favourite: it empties. It is found by
+            // its type, not its place: a rescan may be rebuilding the rows under the menu, and
+            // the first row may then be a folder, or there may be none.
+            for (int i = 0; i < item_model->rowCount(); ++i) {
+                QStandardItem* const row = item_model->item(i);
+                if (row != nullptr &&
+                    row->type() == static_cast<int>(GameListItemType::Favorites)) {
+                    row->removeRows(0, row->rowCount());
+                    break;
+                }
             }
             ApplyFilter();
         }

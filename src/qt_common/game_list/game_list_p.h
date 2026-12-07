@@ -8,6 +8,7 @@
 
 #include <array>
 #include <map>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -15,6 +16,7 @@
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QIcon>
 #include <QImage>
 #include <QImageReader>
 #include <QObject>
@@ -22,6 +24,7 @@
 #include <QRegularExpression>
 #include <QStandardItem>
 #include <QString>
+#include <QThread>
 
 #include "common/common_types.h"
 #include "common/logging.h"
@@ -71,13 +74,70 @@ static QPixmap GetDefaultIcon(u32 size) {
     return QPixmap::fromImage(icon);
 }
 
+// The Basic window's folder icons from its icon theme, at the folder icons' size. Qt's icon theme
+// lookup is only safe on the GUI thread, and folder rows are built on the library's worker
+// threads: ResolveClassicFolderIcons() looks them up on the GUI thread, and ThemeIcon() copies
+// them from here. Never destroyed: pixmaps can't outlive the application object.
+struct ClassicFolderIcons {
+    std::mutex mutex;
+    std::map<std::string, QPixmap, std::less<>> pixmaps;
+    s64 size = 0;
+};
+
+inline ClassicFolderIcons& GetClassicFolderIcons() {
+    static ClassicFolderIcons* const icons = new ClassicFolderIcons;
+    return *icons;
+}
+
+// GUI thread only: (re)reads Basic's folder icons from the current icon theme.
+inline void ResolveClassicFolderIcons() {
+    const int size = static_cast<int>(UISettings::values.folder_icon_size.GetValue());
+    std::map<std::string, QPixmap, std::less<>> pixmaps;
+    for (const char* name : {"sd_card", "chip", "folder", "bad_folder", "list-add", "star"}) {
+        pixmaps.emplace(name,
+                        QIcon::fromTheme(QLatin1String(name))
+                            .pixmap(size, size)
+                            .scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    }
+    auto& icons = GetClassicFolderIcons();
+    std::scoped_lock<std::mutex> lock{icons.mutex};
+    icons.size = static_cast<s64>(size);
+    icons.pixmaps.swap(pixmaps);
+}
+
 static QPixmap ThemeIcon(const char* name) {
     if (UISettings::ClassicWindow()) {
         // The Basic window's classic look takes the folder icons from its icon theme.
-        const int size = UISettings::values.folder_icon_size.GetValue();
-        return QIcon::fromTheme(QLatin1String(name))
-            .pixmap(size, size)
-            .scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        const int size = static_cast<int>(UISettings::values.folder_icon_size.GetValue());
+        const bool gui_thread = QCoreApplication::instance() != nullptr &&
+                                QThread::currentThread() == QCoreApplication::instance()->thread();
+        auto& icons = GetClassicFolderIcons();
+        bool stale = false;
+        {
+            std::scoped_lock<std::mutex> lock{icons.mutex};
+            stale = icons.size != static_cast<s64>(size);
+            const auto it = icons.pixmaps.find(std::string_view{name});
+            if (!stale && it != icons.pixmaps.end()) {
+                return it->second;
+            }
+        }
+        if (gui_thread && stale) {
+            ResolveClassicFolderIcons();
+            return ThemeIcon(name);
+        }
+        {
+            // Off the GUI thread with a new folder icon size: the old lookup, rescaled.
+            std::scoped_lock<std::mutex> lock{icons.mutex};
+            const auto it = icons.pixmaps.find(std::string_view{name});
+            if (it != icons.pixmaps.end() && !it->second.isNull()) {
+                return it->second.scaled(size, size, Qt::IgnoreAspectRatio,
+                                         Qt::SmoothTransformation);
+            }
+        }
+        // Not looked up yet, off the GUI thread: a blank of the same size keeps the rows aligned.
+        QPixmap blank(size, size);
+        blank.fill(Qt::transparent);
+        return blank;
     }
     // Spotlight keeps folder rows compact with the 16 px line icons from its set.
     const std::string_view icon{name};

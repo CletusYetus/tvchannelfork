@@ -4,9 +4,12 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -509,6 +512,7 @@ Home::Home(GameList* games_, const PlayTime::PlayTimeManager& playtime_,
         carrying = tile != 0;
         mouse_dragging = carrying && source == HoldSource::Mouse;
         drag_pos = press_pos;
+        Announce(); // Select() spoke before the tile was picked up.
     });
     hold_poll.setInterval(30);
     connect(&hold_poll, &QTimer::timeout, this, [this] {
@@ -628,6 +632,8 @@ Home::~Home() {
     delete intro_page.data();
     Music::SetHome(false);
     navigation->UnloadController();
+    // Not a child of this page (ControllerNavigation keeps no parent).
+    delete navigation;
 }
 
 void Home::SetInputAllowed(std::function<bool()> allowed) {
@@ -1866,6 +1872,7 @@ void Home::mouseReleaseEvent(QMouseEvent* event) {
         Sounds::Click();
         SaveOrder();
         update();
+        Announce();
     }
 }
 
@@ -1969,6 +1976,7 @@ void Home::StopEditing() {
     mouse_dragging = false;
     Sounds::Click();
     update();
+    Announce(); // Hiding the home ends rearranging too.
 }
 
 void Home::MoveCarried(int to) {
@@ -2119,6 +2127,70 @@ constexpr qint64 AnticLength(int kind) {
 qreal SmoothStep(qreal x) {
     x = std::clamp(x, 0.0, 1.0);
     return x * x * (3 - 2 * x);
+}
+
+// Player 1's auto bindings and kept keys as saved in the config: one line each.
+std::string JoinLines(const std::vector<std::string>& lines) {
+    std::string out;
+    for (const auto& line : lines) {
+        out += line;
+        out += '\n';
+    }
+    return out;
+}
+
+std::vector<std::string> SplitLines(const std::string& text) {
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    for (std::size_t end = text.find('\n'); end != std::string::npos;
+         end = text.find('\n', start)) {
+        lines.push_back(text.substr(start, end - start));
+        start = end + 1;
+    }
+    return lines;
+}
+
+// The controller type, then every button, stick and motion binding.
+std::string SaveKeys(const std::optional<Settings::PlayerInput>& keys) {
+    if (!keys) {
+        return {};
+    }
+    std::vector<std::string> lines;
+    lines.push_back(std::to_string(static_cast<int>(keys->controller_type)));
+    lines.insert(lines.end(), keys->buttons.begin(), keys->buttons.end());
+    lines.insert(lines.end(), keys->analogs.begin(), keys->analogs.end());
+    lines.insert(lines.end(), keys->motions.begin(), keys->motions.end());
+    return JoinLines(lines);
+}
+
+// The keys SaveKeys wrote, over player 1's other settings; none when they don't fit this
+// version's bindings.
+std::optional<Settings::PlayerInput> LoadKeys(const std::string& text,
+                                              const Settings::PlayerInput& player) {
+    const auto lines = SplitLines(text);
+    Settings::PlayerInput keys = player;
+    if (lines.size() != 1 + keys.buttons.size() + keys.analogs.size() + keys.motions.size()) {
+        return std::nullopt;
+    }
+    int type = -1;
+    const char* const type_end = lines[0].data() + lines[0].size();
+    if (std::from_chars(lines[0].data(), type_end, type).ptr != type_end ||
+        type < static_cast<int>(Settings::ControllerType::ProController) ||
+        type > static_cast<int>(Settings::ControllerType::SegaGenesis)) {
+        return std::nullopt;
+    }
+    keys.controller_type = static_cast<Settings::ControllerType>(type);
+    auto line = lines.begin() + 1;
+    for (auto& binding : keys.buttons) {
+        binding = *line++;
+    }
+    for (auto& binding : keys.analogs) {
+        binding = *line++;
+    }
+    for (auto& binding : keys.motions) {
+        binding = *line++;
+    }
+    return keys;
 }
 } // namespace
 
@@ -2329,6 +2401,17 @@ void Home::CheckPlayerOne() {
     }
 
     auto& players = Settings::values.players.GetValue();
+    if (first) {
+        // What an earlier run of Lichii left: its own bindings and the keys a pad stood in for.
+        auto_bindings = SplitLines(UISettings::values.channel_auto_bindings.GetValue());
+        keys_before_pad =
+            LoadKeys(UISettings::values.channel_keys_before_pad.GetValue(), players[0]);
+    }
+    // Saved with the config whatever this check decides, so a restart picks up where it left.
+    const auto save = qScopeGuard([this] {
+        UISettings::values.channel_auto_bindings = JoinLines(auto_bindings);
+        UISettings::values.channel_keys_before_pad = SaveKeys(keys_before_pad);
+    });
     const auto uses = [](const Settings::PlayerInput& player, const Common::ParamPackage& pad) {
         const Common::ParamPackage a(player.buttons[Settings::NativeButton::A]);
         return a.Get("engine", "") == pad.Get("engine", "") &&

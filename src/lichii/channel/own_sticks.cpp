@@ -10,6 +10,7 @@
 #include <QCoreApplication>
 #include <QTimer>
 
+#include "common/common_types.h"
 #include "common/input.h"
 #include "common/param_package.h"
 #include "common/settings.h"
@@ -29,8 +30,15 @@ constexpr int RefreshMs = 250;
 // none, so it never moves.
 struct Stick {
     std::array<std::unique_ptr<Common::Input::InputDevice>, 5> parts;
-    double modifier_scale = 0.5;
+    float modifier_scale = 0.5f;
+    // The modifier as the emulated stick has it when it is mapped with toggle (stick_from_buttons'
+    // UpdateModButtonStatus): each press turns it on or off. ModifierOn, and ModifierHeld while
+    // the press that last turned it is held. Read() keeps it.
+    u32 modifier_latch = 0;
 };
+
+constexpr u32 ModifierOn = 1;
+constexpr u32 ModifierHeld = 2;
 
 using Table = std::array<std::array<std::unique_ptr<Stick>, Sticks>, Records>;
 
@@ -78,7 +86,7 @@ Table Build(const std::array<Settings::PlayerInput, 10>& players) {
             }
             auto stick = std::make_unique<Stick>();
             const Common::ParamPackage params(binding);
-            stick->modifier_scale = static_cast<double>(params.Get("modifier_scale", 0.5f));
+            stick->modifier_scale = params.Get("modifier_scale", 0.5f);
             const std::array<bool, 5> theirs{others.up, others.down, others.left, others.right,
                                              others.modifier};
             for (std::size_t p = 0; p < names.size(); ++p) {
@@ -150,7 +158,7 @@ std::optional<Players::OwnStick> Read(std::size_t record, std::size_t stick) {
     }
     State& state = GetState();
     std::scoped_lock<std::mutex> lock{state.mutex};
-    const Stick* const entry = state.table[record][stick].get();
+    Stick* const entry = state.table[record][stick].get();
     if (entry == nullptr) {
         return std::nullopt;
     }
@@ -162,11 +170,27 @@ std::optional<Players::OwnStick> Read(std::size_t record, std::size_t stick) {
         // on another thread. A part that isn't a button stays released, as the emulated stick has
         // it; like it, only the modifier may be inverted.
         const auto& device = entry->parts[p];
-        if (const auto button = device ? device->ReadButton() : std::nullopt) {
-            *fields[p] = p == 4 && button->inverted ? !button->value : button->value;
+        const auto button = device ? device->ReadButton() : std::nullopt;
+        if (!button) {
+            continue;
         }
+        const bool down = p == 4 && button->inverted ? !button->value : button->value;
+        if (p != 4 || !button->toggle) {
+            *fields[p] = down;
+            if (p == 4) {
+                entry->modifier_latch = 0;
+            }
+            continue;
+        }
+        u32& latch = entry->modifier_latch;
+        if (down && (latch & ModifierHeld) == 0) {
+            latch = ((latch & ModifierOn) ^ ModifierOn) | ModifierHeld;
+        } else if (!down) {
+            latch &= ~ModifierHeld;
+        }
+        *fields[p] = (latch & ModifierOn) != 0;
     }
-    return Players::OwnButtonStick(pressed, {}, static_cast<float>(entry->modifier_scale));
+    return Players::OwnButtonStick(pressed, {}, entry->modifier_scale);
 }
 
 ControllerNavigation::StickReader ForNavigation() {

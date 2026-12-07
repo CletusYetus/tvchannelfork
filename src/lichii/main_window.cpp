@@ -5834,7 +5834,9 @@ void MainWindow::PollGuideButton() {
 }
 
 void MainWindow::OnGuideButton() {
-    if (QtCommon::system->IsShuttingDown()) {
+    // While the game loads it shows no frame: the pause menu waits until it does (see
+    // OpenPauseOverlay()).
+    if (QtCommon::system->IsShuttingDown() || loading_screen->isVisible()) {
         return;
     }
     using namespace Channel::GameState;
@@ -5848,8 +5850,10 @@ void MainWindow::OnGuideButton() {
 }
 
 void MainWindow::OpenPauseOverlay() {
+    // Not while the game loads: paused there, it would present no frame to end the loading
+    // screen, which would then stay beside the home for the whole suspension.
     if (!emulation_running || pause_overlay || pause_frame_wait.isActive() ||
-        QtCommon::system->IsShuttingDown()) {
+        QtCommon::system->IsShuttingDown() || loading_screen->isVisible()) {
         return;
     }
     // The frame behind the overlay becomes the suspended tile's picture if the user goes Home. It
@@ -5999,9 +6003,11 @@ void MainWindow::ResumeWhenButtonsReleased() {
             const auto values = controller->GetButtonsValues();
             const auto pressed = [&](Settings::NativeButton::Values button) {
                 const auto& value = values[button];
-                return value.value &&
-                       value.uuid ==
-                           Common::UUID{controller->GetButtonParam(button).Get("guid", "")};
+                // A toggle binding's value stays latched after it is let go; its lock is the
+                // physical hold. Latched, it still holds the game back 1.5 s at most (`held`).
+                const bool down = value.toggle ? value.locked : value.value;
+                return down && value.uuid ==
+                                   Common::UUID{controller->GetButtonParam(button).Get("guid", "")};
             };
             const auto enter = ControllerNavigation::EnterButton(controller->GetNpadStyleIndex());
             pressing |=
@@ -6422,7 +6428,11 @@ void MainWindow::OnConfigure() {
     const u64 old_nextendo_pid = nextendo_pid();
 
     Settings::SetConfiguringGlobal(true);
-    UISettings::values.fullscreen = ui->action_Fullscreen->isChecked();
+    // After a Reset to Defaults over a suspended game the action still shows the game's
+    // fullscreen; the reset value applies once it closes (see RestoreWindowAfterReset()).
+    if (!window_mode_pending) {
+        UISettings::values.fullscreen = ui->action_Fullscreen->isChecked();
+    }
     // The tone the stylesheet and palette were last resolved with; the dialog previews others.
     int themed_tone = Spotlight::BackgroundTone();
     ConfigureDialog configure_dialog(this, hotkey_registry, input_subsystem.get(),
@@ -9352,6 +9362,8 @@ void MainWindow::UpdateClassicTheme() {
         QIcon::setThemeSearchPaths(QStringList(QStringLiteral(":/icons")));
     }
 #endif
+    // The library's folder rows take these icons from the theme just set.
+    ResolveClassicFolderIcons();
     if (link_color) {
         QPalette palette(qApp->palette());
         palette.setColor(QPalette::Link, light ? QColor(0, 140, 200) : QColor(0, 190, 255));

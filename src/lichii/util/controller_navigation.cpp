@@ -33,6 +33,8 @@ void ControllerNavigation::UnloadController() {
         handheld_controller->DeleteCallback(handheld_callback_key);
         is_controller_set = false;
     }
+    // A reader may hold what it reads through (OwnSticks' handle): it goes with the controllers.
+    SetStickReader({});
 }
 
 void ControllerNavigation::SetConnectedOnly(bool connected_only_) {
@@ -40,8 +42,13 @@ void ControllerNavigation::SetConnectedOnly(bool connected_only_) {
 }
 
 void ControllerNavigation::SetStickReader(StickReader reader) {
-    std::scoped_lock<std::mutex> lock{mutex};
-    stick_reader = std::move(reader);
+    {
+        std::scoped_lock<std::mutex> lock{mutex};
+        std::swap(stick_reader, reader);
+    }
+    // The previous reader goes here, outside the lock: letting go of the last OwnSticks handle
+    // lets go of input devices, which takes the input engines' locks, and an engine calls in here
+    // while it holds its own.
 }
 
 bool ControllerNavigation::ReadsPlayer1() const {

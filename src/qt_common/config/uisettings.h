@@ -162,6 +162,12 @@ struct Values {
     // Channel: the player's birthday as "MM-dd", empty for none; on that day the home says
     // Happy birthday!
     Setting<std::string> channel_birthday{linkage, {}, "channel_birthday", Category::Ui};
+    // Channel: player 1's bindings as the home last set them itself, and a keyboard player 1's
+    // own keys while a pad it gave them stands in for them, one per line; empty for none. Kept
+    // across restarts so an unplugged pad still gives the keys back.
+    Setting<std::string> channel_auto_bindings{linkage, {}, "channel_auto_bindings", Category::Ui};
+    Setting<std::string> channel_keys_before_pad{
+        linkage, {}, "channel_keys_before_pad", Category::Ui};
     // Channel performance: frames per second for animations, memory for scaled pictures (MB),
     // moving pictures (GIF art) and the random tile effects.
     Setting<int> channel_fps{linkage, 60, "channel_fps", Category::Ui};

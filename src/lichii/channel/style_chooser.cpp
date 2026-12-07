@@ -203,6 +203,12 @@ StyleChooser::StyleChooser(Settings::LauncherStyle current, Core::HID::HIDCore& 
     setFocus(Qt::OtherFocusReason);
 }
 
+StyleChooser::~StyleChooser() {
+    navigation->UnloadController();
+    // Not a child of this chooser (ControllerNavigation keeps no parent).
+    delete navigation;
+}
+
 void StyleChooser::PaintPreview(QPainter& painter, const QRectF& area,
                                 Settings::LauncherStyle style) {
     painter.save();
